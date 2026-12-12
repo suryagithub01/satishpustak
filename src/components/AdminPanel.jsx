@@ -104,6 +104,7 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [testingEmail, setTestingEmail] = useState(false);
+  const [savingSettings, setSavingSettings] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(() => localStorage.getItem('spb_admin_sound') !== 'false');
   const [bellOpen, setBellOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
@@ -630,20 +631,26 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
 
   const handleSaveSettings = async (e) => {
     e.preventDefault();
+    setSavingSettings(true);
     try {
-      await apiFetch('/api/admin/settings', {
+      const res = await apiFetch('/api/admin/settings', {
         method: 'PUT',
         body: JSON.stringify({
           ...settings,
           ...(newPassword.trim() ? { newPassword: newPassword.trim() } : {}),
         }),
       });
+      if (res?.settings) {
+        setSettings(res.settings);
+      }
       setNewPassword('');
-      showToast('Store settings saved!');
+      showToast('Store settings saved to server!');
       await loadAllAdminData();
-      onStoreMutated();
+      await onStoreMutated();
     } catch (err) {
-      showToast(err.message);
+      showToast(err.message || 'Failed to save settings.');
+    } finally {
+      setSavingSettings(false);
     }
   };
 
@@ -2470,9 +2477,10 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
 
             <button
               type="submit"
-              className="w-full sm:w-auto rounded-full bg-[#1E3A5F] px-8 py-3 text-sm font-semibold text-white shadow-sm hover:bg-[#162C49]"
+              disabled={savingSettings}
+              className="w-full sm:w-auto rounded-full bg-[#1E3A5F] px-8 py-3 text-sm font-semibold text-white shadow-sm hover:bg-[#162C49] disabled:opacity-60"
             >
-              Save All Settings
+              {savingSettings ? 'Saving Settings...' : 'Save All Settings'}
             </button>
 
             {/* Section 5: Database Export & Cleanup */}
