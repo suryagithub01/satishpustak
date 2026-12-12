@@ -336,7 +336,25 @@ app.post('/api/booklist-quotes', upload.single('photo'), async (req, res) => {
     createdAt: new Date().toISOString(),
   };
   db.booklistQuotes.unshift(quote);
-  await saveDB(db);
+  const adminNotifyEmail = (db.settings?.email || db.settings?.smtpUser || '').trim();
+  const tasks = [saveDB(db)];
+  if (adminNotifyEmail && adminNotifyEmail.includes('@')) {
+    tasks.push(
+      sendActivityEmail({
+        to: adminNotifyEmail,
+        customerName: 'Admin',
+        badge: 'New Booklist Quote',
+        title: `New Booklist Request from ${quote.customerName}`,
+        details: [
+          `Customer: <strong>${quote.customerName}</strong> (${quote.phone})`,
+          ...(quote.schoolOrClass ? [`School / Class: <strong>${quote.schoolOrClass}</strong>`] : []),
+          ...(quote.notes ? [`Notes: ${quote.notes}`] : []),
+        ],
+        settings: db.settings,
+      }).catch(() => null)
+    );
+  }
+  await Promise.all(tasks);
   res.status(201).json({ quote });
 });
 

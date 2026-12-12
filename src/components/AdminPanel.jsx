@@ -32,6 +32,10 @@ import {
   Send,
   ExternalLink,
   Truck,
+  Bell,
+  Volume2,
+  VolumeX,
+  CheckCheck,
 } from 'lucide-react';
 import { apiFetch, formatINR, buildWhatsAppCustomerUpdateUrl, buildWhatsAppChatUrl } from '../utils/api';
 import InvoiceModal from './InvoiceModal';
@@ -100,29 +104,74 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [testingEmail, setTestingEmail] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(() => localStorage.getItem('spb_admin_sound') !== 'false');
+  const [bellOpen, setBellOpen] = useState(false);
+  const [notifications, setNotifications] = useState([]);
   const prevOrderCountRef = useRef(null);
   const prevQuoteCountRef = useRef(null);
+  const audioCtxRef = useRef(null);
 
-  const playOrderChime = () => {
+  const unlockAudio = () => {
     try {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(880, ctx.currentTime);
-      osc.frequency.exponentialRampToValueAtTime(1174.66, ctx.currentTime + 0.12);
-      gain.gain.setValueAtTime(0.12, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.35);
+      if (!AudioCtx) return null;
+      if (!audioCtxRef.current) {
+        audioCtxRef.current = new AudioCtx();
+      }
+      if (audioCtxRef.current.state === 'suspended') {
+        audioCtxRef.current.resume().catch(() => {});
+      }
+      return audioCtxRef.current;
+    } catch {
+      return null;
+    }
+  };
+
+  const playOrderChime = (force = false) => {
+    if (!force && !soundEnabled) return;
+    try {
+      const ctx = unlockAudio();
+      if (!ctx) return;
+      const notes = [880, 1174.66, 1318.51];
+      notes.forEach((freq, idx) => {
+        const start = ctx.currentTime + idx * 0.11;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.22, start);
+        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.32);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.32);
+      });
     } catch {
       // Ignore audio errors if autoplay is blocked
     }
   };
+
+  const toggleSound = () => {
+    const next = !soundEnabled;
+    setSoundEnabled(next);
+    localStorage.setItem('spb_admin_sound', String(next));
+    if (next) {
+      playOrderChime(true);
+      showToast('Order sound alerts enabled');
+    } else {
+      showToast('Order sound alerts muted');
+    }
+  };
+
+  useEffect(() => {
+    const handleUnlock = () => unlockAudio();
+    window.addEventListener('pointerdown', handleUnlock, { passive: true });
+    window.addEventListener('keydown', handleUnlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleUnlock);
+      window.removeEventListener('keydown', handleUnlock);
+    };
+  }, []);
 
   const showToast = (msg) => {
     setToast(msg);
@@ -140,6 +189,34 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
       const nextQuotes = data.quotes || [];
       prevOrderCountRef.current = nextOrders.length;
       prevQuoteCountRef.current = nextQuotes.length;
+      const pendingItems = [
+        ...nextOrders
+          .filter((o) => o.status === 'Pending')
+          .map((o) => ({
+            id: `ord-${o.id}`,
+            type: 'order',
+            title: `Pending Order ${o.orderNumber}`,
+            subtitle: `${o.customerName} • ${formatINR(o.total)}`,
+            time: o.createdAt,
+            tab: 'orders',
+            read: false,
+          })),
+        ...nextQuotes
+          .filter((q) => q.status === 'New')
+          .map((q) => ({
+            id: `quote-${q.id}`,
+            type: 'quote',
+            title: `New Booklist from ${q.customerName}`,
+            subtitle: q.schoolOrClass || q.phone,
+            time: q.createdAt,
+            tab: 'quotes',
+            read: false,
+          })),
+      ];
+      setNotifications(pendingItems);
+      if (pendingItems.length > 0) {
+        playOrderChime();
+      }
       setOrders(nextOrders);
       setSettings(data.settings || {});
       setCoupons(data.coupons || []);
@@ -169,12 +246,43 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
             prevOrderCountRef.current !== null &&
             nextOrders.length > prevOrderCountRef.current
           ) {
+            const newCount = nextOrders.length - prevOrderCountRef.current;
+            const incoming = nextOrders.slice(0, newCount).map((o) => ({
+              id: `ord-${o.id}-${Date.now()}`,
+              type: 'order',
+              title: `New Order ${o.orderNumber}`,
+              subtitle: `${o.customerName} • ${formatINR(o.total)}`,
+              time: o.createdAt,
+              tab: 'orders',
+              read: false,
+            }));
+            setNotifications((prev) => [...incoming, ...prev].slice(0, 20));
             playOrderChime();
             showToast(`New order received (${nextOrders[0]?.orderNumber || ''})!`);
+            if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+              new Notification(`New Order ${nextOrders[0]?.orderNumber || ''}`, {
+                body: `${nextOrders[0]?.customerName || 'Customer'} • ${formatINR(nextOrders[0]?.total || 0)}`,
+              });
+            }
           } else if (
             prevQuoteCountRef.current !== null &&
             nextQuotes.length > prevQuoteCountRef.current
           ) {
+            const q = nextQuotes[0];
+            setNotifications((prev) =>
+              [
+                {
+                  id: `quote-${q?.id || Date.now()}`,
+                  type: 'quote',
+                  title: `New Booklist from ${q?.customerName || 'Customer'}`,
+                  subtitle: q?.schoolOrClass || q?.phone || '',
+                  time: q?.createdAt,
+                  tab: 'quotes',
+                  read: false,
+                },
+                ...prev,
+              ].slice(0, 20)
+            );
             playOrderChime();
             showToast('New school booklist quote received!');
           }
@@ -575,6 +683,92 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
     { id: 'settings', label: 'Logo, Contact & Shop', icon: Settings },
   ];
 
+  const unreadCount = notifications.filter((n) => !n.read).length;
+
+  const renderBellButton = (isDarkHeader = false) => (
+    <div className="relative">
+      <button
+        type="button"
+        onClick={() => setBellOpen((o) => !o)}
+        aria-label="Admin notifications"
+        className={`relative flex items-center justify-center rounded-full p-2 transition ${
+          isDarkHeader
+            ? 'bg-white/10 text-white hover:bg-white/20'
+            : 'border border-[#E2D9CB] bg-white text-[#1E3A5F] hover:bg-[#FAF7F2]'
+        }`}
+      >
+        <Bell className="h-4 w-4 sm:h-5 sm:w-5" />
+        {unreadCount > 0 && (
+          <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-[#D96B27] px-1 text-[10px] font-bold text-white">
+            {unreadCount > 9 ? '9+' : unreadCount}
+          </span>
+        )}
+      </button>
+
+      {bellOpen && (
+        <div className="absolute right-0 mt-2 w-80 max-w-[90vw] rounded-2xl border border-[#EAE2D6] bg-white p-3 text-[#1F242D] shadow-xl z-50">
+          <div className="flex items-center justify-between border-b border-[#EFE8DC] pb-2">
+            <span className="font-display text-sm font-bold text-[#1E3A5F]">
+              Notifications ({unreadCount})
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => playOrderChime(true)}
+                className="text-[11px] font-semibold text-[#D96B27] hover:underline"
+              >
+                Test Sound
+              </button>
+              {unreadCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
+                  }
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1E3A5F] hover:underline"
+                >
+                  <CheckCheck className="h-3.5 w-3.5" />
+                  Mark read
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="mt-2 max-h-64 overflow-y-auto divide-y divide-[#F3EDE2]">
+            {notifications.length === 0 ? (
+              <div className="py-6 text-center text-xs text-[#6B7280]">
+                All caught up! No pending orders or quotes.
+              </div>
+            ) : (
+              notifications.map((n) => (
+                <button
+                  type="button"
+                  key={n.id}
+                  onClick={() => {
+                    setNotifications((prev) =>
+                      prev.map((item) => (item.id === n.id ? { ...item, read: true } : item))
+                    );
+                    setTab(n.tab || 'orders');
+                    setBellOpen(false);
+                  }}
+                  className={`w-full rounded-lg px-2.5 py-2 text-left transition hover:bg-[#FAF7F2] ${
+                    !n.read ? 'bg-[#D96B27]/5' : ''
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-[#1E3A5F]">{n.title}</span>
+                    {!n.read && <span className="h-2 w-2 shrink-0 rounded-full bg-[#D96B27]" />}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-[#6B7280]">{n.subtitle}</div>
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="min-h-screen bg-[#F5F2EC] flex flex-col lg:flex-row">
       {/* Mobile Top Bar */}
@@ -592,7 +786,16 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
             <div className="text-[10px] uppercase tracking-wider text-white/65">Admin Panel</div>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={toggleSound}
+            aria-label={soundEnabled ? 'Mute order sound' : 'Enable order sound'}
+            className="rounded-full bg-white/10 p-2 text-white hover:bg-white/20"
+          >
+            {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+          </button>
+          {renderBellButton(true)}
           <button
             onClick={onBackToStore}
             className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold text-white"
@@ -675,6 +878,28 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
 
       {/* Main Content */}
       <main className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto">
+        {/* Desktop Admin Header with Notification Bell & Sound Toggle */}
+        <div className="hidden lg:flex items-center justify-between gap-4 mb-6 pb-4 border-b border-[#E6DDD0]">
+          <div className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
+            {navItems.find((i) => i.id === tab)?.label || 'Admin Panel'}
+          </div>
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={toggleSound}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
+                soundEnabled
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                  : 'border-[#E2D9CB] bg-white text-[#6B7280] hover:bg-[#FAF7F2]'
+              }`}
+            >
+              {soundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
+              {soundEnabled ? 'Sound On' : 'Sound Muted'}
+            </button>
+            {renderBellButton(false)}
+          </div>
+        </div>
+
         {toast && (
           <div className="fixed right-6 top-6 z-50 rounded-xl bg-[#1E3A5F] px-4 py-3 text-sm font-semibold text-white shadow-lg">
             {toast}
