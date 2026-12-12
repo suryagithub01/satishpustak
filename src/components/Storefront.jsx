@@ -92,7 +92,12 @@ export default function Storefront({
       [settings.shopName, settings.address].filter(Boolean).join(', ') ||
       'Satish Pustak Bhandar, Ekta chowk, Dalmianagar';
     const customEmbed = (settings.mapEmbedUrl || '').trim();
-    const mapsUrl = (settings.googleMapsUrl || '').trim();
+    const rawMapsUrl = (settings.googleMapsUrl || '').trim();
+    const isPlaceholderUrl =
+      rawMapsUrl === 'https://maps.google.com/?q=Main+Market+Road+Gandhi+Chowk' &&
+      settings.address &&
+      settings.address !== 'Main Market Road, Near Gandhi Chowk, City Center';
+    const mapsUrl = isPlaceholderUrl ? '' : rawMapsUrl;
 
     let embedQuery = fallbackQuery;
     if (mapsUrl) {
