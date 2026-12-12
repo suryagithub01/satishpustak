@@ -33,6 +33,7 @@ export default function CheckoutModal({
     pincode: '',
     notes: '',
     accountPassword: '',
+    deliveryType: 'delivery',
     paymentMethod: 'COD',
   });
 
@@ -66,7 +67,12 @@ export default function CheckoutModal({
   const discount = appliedCoupon ? appliedCoupon.discount : 0;
   const discountedSubtotal = Math.max(0, subtotal - discount);
   const freeAbove = settings.freeDeliveryAbove ?? 499;
-  const deliveryCharge = discountedSubtotal >= freeAbove ? 0 : (settings.deliveryCharge ?? 40);
+  const deliveryCharge =
+    form.deliveryType === 'pickup'
+      ? 0
+      : discountedSubtotal >= freeAbove
+        ? 0
+        : (settings.deliveryCharge ?? 40);
   const total = discountedSubtotal + deliveryCharge;
 
   const activeAmount = placedOrder ? placedOrder.total : total;
@@ -142,6 +148,7 @@ export default function CheckoutModal({
           method: 'POST',
           body: JSON.stringify({
             couponCode: appliedCoupon ? appliedCoupon.code : '',
+            deliveryType: form.deliveryType,
             items: cart.map((c) => ({ productId: c.productId, quantity: c.quantity })),
           }),
         });
@@ -418,42 +425,96 @@ export default function CheckoutModal({
                 </div>
               )}
 
+              {/* Delivery Type */}
               <div>
-                <label className="mb-1 block text-xs font-semibold text-[#374151]">
-                  Delivery Address *
+                <label className="mb-1.5 block text-xs font-semibold text-[#374151]">
+                  Delivery Option
                 </label>
-                <textarea
-                  required
-                  rows={2}
-                  value={form.address}
-                  onChange={(e) => setForm({ ...form, address: e.target.value })}
-                  placeholder="House/Shop No., Street, Landmark"
-                  className="w-full rounded-xl border border-[#E2D9CB] px-3.5 py-2.5 text-sm focus:border-[#1E3A5F] focus:outline-none"
-                />
+                <div className="grid grid-cols-2 gap-3">
+                  {[
+                    {
+                      id: 'delivery',
+                      title: 'Home Delivery',
+                      sub:
+                        discountedSubtotal >= freeAbove
+                          ? 'FREE local delivery'
+                          : `${formatINR(settings.deliveryCharge ?? 40)} (Free above ${formatINR(freeAbove)})`,
+                    },
+                    {
+                      id: 'pickup',
+                      title: 'Store Pickup (FREE)',
+                      sub: 'Ready in 15 mins at shop',
+                    },
+                  ].map((opt) => (
+                    <button
+                      type="button"
+                      key={opt.id}
+                      onClick={() => setForm({ ...form, deliveryType: opt.id })}
+                      className={`rounded-xl border px-3.5 py-2.5 text-left text-sm font-semibold transition ${
+                        form.deliveryType === opt.id
+                          ? 'border-[#1E3A5F] bg-[#1E3A5F]/5 text-[#1E3A5F]'
+                          : 'border-[#E2D9CB] text-[#4B5563] hover:bg-[#FAF7F2]'
+                      }`}
+                    >
+                      {opt.title}
+                      <span className="block text-[11px] font-normal text-[#6B7280]">{opt.sub}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#374151]">City</label>
-                  <input
-                    type="text"
-                    value={form.city}
-                    onChange={(e) => setForm({ ...form, city: e.target.value })}
-                    placeholder="City / Town"
-                    className="w-full rounded-xl border border-[#E2D9CB] px-3.5 py-2.5 text-sm focus:border-[#1E3A5F] focus:outline-none"
-                  />
+              {form.deliveryType === 'pickup' ? (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs text-emerald-900">
+                  <div className="font-bold">
+                    Pick up from: {settings.shopName || 'Satish Pustak Bhandar'}
+                  </div>
+                  <div className="mt-0.5 text-emerald-800">{settings.address}</div>
+                  {settings.openingHours && (
+                    <div className="mt-1 text-[11px] text-emerald-700">
+                      Hours: {settings.openingHours}
+                    </div>
+                  )}
                 </div>
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#374151]">Pincode</label>
-                  <input
-                    type="text"
-                    value={form.pincode}
-                    onChange={(e) => setForm({ ...form, pincode: e.target.value })}
-                    placeholder="e.g. 302001"
-                    className="w-full rounded-xl border border-[#E2D9CB] px-3.5 py-2.5 text-sm focus:border-[#1E3A5F] focus:outline-none"
-                  />
-                </div>
-              </div>
+              ) : (
+                <>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-[#374151]">
+                      Delivery Address *
+                    </label>
+                    <textarea
+                      required
+                      rows={2}
+                      value={form.address}
+                      onChange={(e) => setForm({ ...form, address: e.target.value })}
+                      placeholder="House/Shop No., Street, Landmark"
+                      className="w-full rounded-xl border border-[#E2D9CB] px-3.5 py-2.5 text-sm focus:border-[#1E3A5F] focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-[#374151]">City</label>
+                      <input
+                        type="text"
+                        value={form.city}
+                        onChange={(e) => setForm({ ...form, city: e.target.value })}
+                        placeholder="City / Town"
+                        className="w-full rounded-xl border border-[#E2D9CB] px-3.5 py-2.5 text-sm focus:border-[#1E3A5F] focus:outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-[#374151]">Pincode</label>
+                      <input
+                        type="text"
+                        value={form.pincode}
+                        onChange={(e) => setForm({ ...form, pincode: e.target.value })}
+                        placeholder="e.g. 302001"
+                        className="w-full rounded-xl border border-[#E2D9CB] px-3.5 py-2.5 text-sm focus:border-[#1E3A5F] focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                </>
+              )}
 
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#374151]">

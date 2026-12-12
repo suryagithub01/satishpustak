@@ -1311,6 +1311,11 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
                           <span className="rounded-full bg-[#FAF7F2] px-2.5 py-0.5 text-xs font-medium text-[#6B7280]">
                             {o.paymentMethod}
                           </span>
+                          {o.deliveryType === 'pickup' && (
+                            <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">
+                              Store Pickup
+                            </span>
+                          )}
                         </div>
                         <div className="mt-1.5 text-sm font-semibold text-[#1F242D]">
                           {o.customerName} • <span className="text-[#4B5563]">{o.phone}</span>

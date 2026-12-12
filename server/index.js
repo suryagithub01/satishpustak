@@ -376,7 +376,7 @@ function verifyRazorpaySignature(orderId, paymentId, signature, keySecret) {
   return crypto.timingSafeEqual(expectedBuf, actualBuf);
 }
 
-function computeOrderTotals(db, items, couponCode) {
+function computeOrderTotals(db, items, couponCode, deliveryType = 'delivery') {
   if (!Array.isArray(items) || items.length === 0) {
     return { error: 'Your cart is empty.' };
   }
@@ -409,9 +409,11 @@ function computeOrderTotals(db, items, couponCode) {
   const discount = couponResult.discount || 0;
   const discountedSubtotal = Math.max(0, subtotal - discount);
   const deliveryCharge =
-    discountedSubtotal >= (db.settings.freeDeliveryAbove ?? 499)
+    deliveryType === 'pickup'
       ? 0
-      : (db.settings.deliveryCharge ?? 40);
+      : discountedSubtotal >= (db.settings.freeDeliveryAbove ?? 499)
+        ? 0
+        : (db.settings.deliveryCharge ?? 40);
   const total = discountedSubtotal + deliveryCharge;
 
   return {
@@ -425,14 +427,19 @@ function computeOrderTotals(db, items, couponCode) {
 }
 
 app.post('/api/payments/razorpay/order', async (req, res) => {
-  const { items, couponCode } = req.body || {};
+  const { items, couponCode, deliveryType } = req.body || {};
   const db = await loadDB();
   const { keyId, keySecret } = getRazorpayCredentials(db.settings);
   if (!keyId || !keySecret) {
     return res.status(400).json({ error: 'Razorpay is not configured yet in store settings.' });
   }
 
-  const totals = computeOrderTotals(db, items, couponCode);
+  const totals = computeOrderTotals(
+    db,
+    items,
+    couponCode,
+    deliveryType === 'pickup' ? 'pickup' : 'delivery'
+  );
   if (totals.error) {
     return res.status(400).json({ error: totals.error });
   }
@@ -480,6 +487,7 @@ app.post('/api/orders', async (req, res) => {
     city,
     pincode,
     notes,
+    deliveryType,
     paymentMethod,
     couponCode,
     accountPassword,
@@ -489,7 +497,8 @@ app.post('/api/orders', async (req, res) => {
     razorpaySignature,
   } = req.body || {};
 
-  if (!customerName?.trim() || !phone?.trim() || !address?.trim()) {
+  const resolvedDeliveryType = deliveryType === 'pickup' ? 'pickup' : 'delivery';
+  if (!customerName?.trim() || !phone?.trim() || (resolvedDeliveryType !== 'pickup' && !address?.trim())) {
     return res.status(400).json({ error: 'Name, phone number, and delivery address are required.' });
   }
   const db = await loadDB();
@@ -499,7 +508,7 @@ app.post('/api/orders', async (req, res) => {
   if (!resolvedEmail || !resolvedEmail.includes('@')) {
     return res.status(400).json({ error: 'A valid email address is required for order confirmation.' });
   }
-  const totals = computeOrderTotals(db, items, couponCode);
+  const totals = computeOrderTotals(db, items, couponCode, resolvedDeliveryType);
   if (totals.error) {
     return res.status(400).json({ error: totals.error });
   }
@@ -558,7 +567,9 @@ app.post('/api/orders', async (req, res) => {
 
   if (loggedInUser) {
     loggedInUser.name = customerName.trim() || loggedInUser.name;
-    loggedInUser.address = address.trim();
+    if (resolvedDeliveryType !== 'pickup' && address?.trim()) {
+      loggedInUser.address = address.trim();
+    }
     if (resolvedEmail) loggedInUser.email = resolvedEmail;
     if (city?.trim()) loggedInUser.city = city.trim();
     if (pincode?.trim()) loggedInUser.pincode = pincode.trim();
@@ -572,9 +583,13 @@ app.post('/api/orders', async (req, res) => {
     customerName: customerName.trim(),
     customerEmail: resolvedEmail,
     phone: phone.trim(),
-    address: address.trim(),
-    city: (city || '').trim(),
-    pincode: (pincode || '').trim(),
+    deliveryType: resolvedDeliveryType,
+    address:
+      resolvedDeliveryType === 'pickup'
+        ? `Store Pickup (${db.settings?.address || 'Ekta chowk, Dalmianagar'})`
+        : address.trim(),
+    city: resolvedDeliveryType === 'pickup' ? '' : (city || '').trim(),
+    pincode: resolvedDeliveryType === 'pickup' ? '' : (pincode || '').trim(),
     notes: (notes || '').trim(),
     paymentMethod: paymentMethod || 'COD',
     paymentStatus:
