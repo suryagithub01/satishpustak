@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   LayoutDashboard,
   Package,
@@ -99,6 +99,30 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
 
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [testingEmail, setTestingEmail] = useState(false);
+  const prevOrderCountRef = useRef(null);
+  const prevQuoteCountRef = useRef(null);
+
+  const playOrderChime = () => {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(1174.66, ctx.currentTime + 0.12);
+      gain.gain.setValueAtTime(0.12, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.35);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.35);
+    } catch {
+      // Ignore audio errors if autoplay is blocked
+    }
+  };
 
   const showToast = (msg) => {
     setToast(msg);
@@ -112,10 +136,14 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
       setDashboard(data.dashboard);
       setProducts(data.products || []);
       setCategories(data.categories || []);
-      setOrders(data.orders || []);
+      const nextOrders = data.orders || [];
+      const nextQuotes = data.quotes || [];
+      prevOrderCountRef.current = nextOrders.length;
+      prevQuoteCountRef.current = nextQuotes.length;
+      setOrders(nextOrders);
       setSettings(data.settings || {});
       setCoupons(data.coupons || []);
-      setQuotes(data.quotes || []);
+      setQuotes(nextQuotes);
       setCustomers(data.customers || []);
       setSuppliers(data.suppliers || []);
       setPurchaseOrders(data.purchaseOrders || []);
@@ -135,12 +163,29 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
     const timer = setInterval(() => {
       apiFetch('/api/admin/bootstrap')
         .then((data) => {
+          const nextOrders = data.orders || [];
+          const nextQuotes = data.quotes || [];
+          if (
+            prevOrderCountRef.current !== null &&
+            nextOrders.length > prevOrderCountRef.current
+          ) {
+            playOrderChime();
+            showToast(`New order received (${nextOrders[0]?.orderNumber || ''})!`);
+          } else if (
+            prevQuoteCountRef.current !== null &&
+            nextQuotes.length > prevQuoteCountRef.current
+          ) {
+            playOrderChime();
+            showToast('New school booklist quote received!');
+          }
+          prevOrderCountRef.current = nextOrders.length;
+          prevQuoteCountRef.current = nextQuotes.length;
           setDashboard(data.dashboard);
           setProducts(data.products || []);
           setCategories(data.categories || []);
-          setOrders(data.orders || []);
+          setOrders(nextOrders);
           setCoupons(data.coupons || []);
-          setQuotes(data.quotes || []);
+          setQuotes(nextQuotes);
           setCustomers(data.customers || []);
           setSuppliers(data.suppliers || []);
           setPurchaseOrders(data.purchaseOrders || []);
@@ -2009,14 +2054,57 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
 
             {/* Section 4: Order Confirmation Email (SMTP) */}
             <div className="rounded-2xl border border-[#EAE2D6] bg-white p-5 sm:p-6 space-y-4">
-              <div className="border-b border-[#EFE8DC] pb-3">
-                <h2 className="font-display text-lg font-bold text-[#1E3A5F]">
-                  Order Confirmation Email (SMTP)
-                </h2>
-                <p className="text-xs text-[#6B7280]">
-                  Enter your Gmail App Password or SMTP details to send live confirmation emails to
-                  customers&rsquo; inboxes. (Leave blank to generate instant email receipt previews.)
-                </p>
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#EFE8DC] pb-3">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="font-display text-lg font-bold text-[#1E3A5F]">
+                      Order Confirmation &amp; Marketing Email (SMTP)
+                    </h2>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                        settings.smtpHost && settings.smtpUser && settings.smtpPass
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-amber-100 text-amber-800'
+                      }`}
+                    >
+                      {settings.smtpHost && settings.smtpUser && settings.smtpPass
+                        ? 'Live SMTP Active'
+                        : 'Preview Mode (Add SMTP to send real emails)'}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-[#6B7280]">
+                    Powers login alerts, order confirmations, order status updates, admin new-order
+                    alerts, and bulk offer emails. Use Gmail (`smtp.gmail.com`, port `587`) with a
+                    16-character Gmail App Password.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={testingEmail}
+                  onClick={async () => {
+                    setTestingEmail(true);
+                    try {
+                      const res = await apiFetch('/api/admin/test-email', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          smtpHost: settings.smtpHost,
+                          smtpPort: settings.smtpPort,
+                          smtpUser: settings.smtpUser,
+                          smtpPass: settings.smtpPass,
+                          to: settings.email || settings.smtpUser,
+                        }),
+                      });
+                      showToast(`Test email sent to ${res.to}!`);
+                    } catch (err) {
+                      showToast(err.message || 'SMTP test failed.');
+                    } finally {
+                      setTestingEmail(false);
+                    }
+                  }}
+                  className="rounded-full border border-[#1E3A5F] px-4 py-1.5 text-xs font-semibold text-[#1E3A5F] hover:bg-[#1E3A5F] hover:text-white disabled:opacity-50"
+                >
+                  {testingEmail ? 'Sending Test...' : 'Send Test Email'}
+                </button>
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

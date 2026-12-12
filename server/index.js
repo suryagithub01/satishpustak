@@ -580,11 +580,31 @@ app.post('/api/orders', async (req, res) => {
 
   db.orders.unshift(order);
 
-  // Run permanent DB save and confirmation email in parallel for fastest checkout response
-  const [, emailStatus] = await Promise.all([
+  const adminNotifyEmail = (db.settings?.email || db.settings?.smtpUser || '').trim();
+  const tasks = [
     saveDB(db),
     sendOrderConfirmationEmail(order, db.settings),
-  ]);
+  ];
+  if (adminNotifyEmail && adminNotifyEmail.includes('@')) {
+    tasks.push(
+      sendActivityEmail({
+        to: adminNotifyEmail,
+        customerName: 'Admin',
+        badge: 'New Order Alert',
+        title: `New Order ${order.orderNumber} (₹${Number(order.total || 0).toLocaleString('en-IN')})`,
+        details: [
+          `Customer: <strong>${order.customerName}</strong> (${order.phone})`,
+          `Payment: <strong>${order.paymentMethod}</strong> (${order.paymentStatus})`,
+          `Address: ${order.address}${order.city ? `, ${order.city}` : ''}${order.pincode ? ` - ${order.pincode}` : ''}`,
+          `Items: ${order.items.map((i) => `${i.name} × ${i.quantity}`).join(', ')}`,
+        ],
+        settings: db.settings,
+      }).catch(() => null)
+    );
+  }
+
+  // Run permanent DB save and confirmation emails in parallel for fastest checkout response
+  const [, emailStatus] = await Promise.all(tasks);
 
   res.status(201).json({
     order,
@@ -1287,6 +1307,38 @@ app.delete('/api/admin/purchase-orders/:id', requireAdmin, async (req, res) => {
 
 app.get('/api/admin/settings', requireAdmin, (req, res) => {
   res.json({ settings: req.db.settings });
+});
+
+app.post('/api/admin/test-email', requireAdmin, async (req, res) => {
+  const { smtpHost, smtpPort, smtpUser, smtpPass, to } = req.body || {};
+  const mergedSettings = {
+    ...req.db.settings,
+    ...(smtpHost !== undefined ? { smtpHost: String(smtpHost).trim() } : {}),
+    ...(smtpPort !== undefined ? { smtpPort: Number(smtpPort) || 587 } : {}),
+    ...(smtpUser !== undefined ? { smtpUser: String(smtpUser).trim() } : {}),
+    ...(smtpPass !== undefined ? { smtpPass: String(smtpPass).trim() } : {}),
+  };
+  const recipient = (to || mergedSettings.email || mergedSettings.smtpUser || '').trim();
+  if (!recipient || !recipient.includes('@')) {
+    return res.status(400).json({ error: 'Please enter a valid Shop Email or SMTP Email to receive the test.' });
+  }
+  const result = await sendActivityEmail({
+    to: recipient,
+    customerName: 'Admin',
+    badge: 'SMTP Test',
+    title: 'Your Store Email Automation is Working!',
+    details: [
+      `Shop: <strong>${mergedSettings.shopName || 'Satish Pustak Bhandar'}</strong>`,
+      `Sent at ${new Date().toLocaleString('en-IN')}`,
+    ],
+    settings: mergedSettings,
+  });
+  if (result.mode !== 'smtp' || !result.sent) {
+    return res.status(400).json({
+      error: result.error || 'SMTP credentials are incomplete or failed to connect. Check host, port, email, and App Password.',
+    });
+  }
+  res.json({ ok: true, to: recipient, mode: result.mode });
 });
 
 app.put('/api/admin/settings', requireAdmin, async (req, res) => {
