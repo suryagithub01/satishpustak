@@ -1052,6 +1052,15 @@ app.get('/api/admin/orders', requireAdmin, (req, res) => {
   res.json({ orders: req.db.orders });
 });
 
+app.delete('/api/admin/orders/:id', requireAdmin, async (req, res) => {
+  const db = req.db;
+  const idx = db.orders.findIndex((o) => o.id === req.params.id);
+  if (idx === -1) return res.status(404).json({ error: 'Order not found.' });
+  db.orders.splice(idx, 1);
+  await saveDB(db);
+  res.json({ ok: true });
+});
+
 app.patch('/api/admin/orders/:id/status', requireAdmin, async (req, res) => {
   const { status } = req.body || {};
   const allowed = ['Pending', 'Confirmed', 'Packed', 'Shipped', 'Delivered', 'Cancelled'];
@@ -1325,6 +1334,104 @@ app.delete('/api/admin/purchase-orders/:id', requireAdmin, async (req, res) => {
 
 app.get('/api/admin/settings', requireAdmin, (req, res) => {
   res.json({ settings: req.db.settings });
+});
+
+app.get('/api/admin/database/export', requireAdmin, (req, res) => {
+  const db = req.db;
+  const { smtpPass, razorpayKeySecret, ...safeSettings } = db.settings || {};
+  const payload = {
+    exportedAt: new Date().toISOString(),
+    settings: safeSettings,
+    categories: db.categories || [],
+    products: db.products || [],
+    orders: db.orders || [],
+    coupons: db.coupons || [],
+    booklistQuotes: db.booklistQuotes || [],
+    suppliers: db.suppliers || [],
+    purchaseOrders: db.purchaseOrders || [],
+    users: (db.users || []).map(({ passwordHash, verificationCode, ...u }) => u),
+  };
+  const dateStr = new Date().toISOString().slice(0, 10);
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="satish-pustak-backup-${dateStr}.json"`
+  );
+  res.send(JSON.stringify(payload, null, 2));
+});
+
+app.get('/api/admin/orders/export-csv', requireAdmin, (req, res) => {
+  const orders = req.db.orders || [];
+  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const header = [
+    'Order Number',
+    'Date',
+    'Customer Name',
+    'Phone',
+    'Email',
+    'Payment Method',
+    'Payment Status',
+    'Order Status',
+    'Subtotal',
+    'Discount',
+    'Delivery Charge',
+    'Total',
+    'Address',
+    'Items',
+  ].join(',');
+  const rows = orders.map((o) => {
+    const fullAddr = [o.address, o.city, o.pincode].filter(Boolean).join(', ');
+    const itemList = (o.items || []).map((i) => `${i.name} x${i.quantity}`).join('; ');
+    return [
+      esc(o.orderNumber),
+      esc(o.createdAt),
+      esc(o.customerName),
+      esc(o.phone),
+      esc(o.customerEmail),
+      esc(o.paymentMethod),
+      esc(o.paymentStatus),
+      esc(o.status),
+      o.subtotal ?? 0,
+      o.discount ?? 0,
+      o.deliveryCharge ?? 0,
+      o.total ?? 0,
+      esc(fullAddr),
+      esc(itemList),
+    ].join(',');
+  });
+  const dateStr = new Date().toISOString().slice(0, 10);
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="orders-${dateStr}.csv"`);
+  res.send(`\uFEFF${[header, ...rows].join('\n')}`);
+});
+
+app.delete('/api/admin/database/clear', requireAdmin, async (req, res) => {
+  const { target } = req.body || {};
+  const db = req.db;
+  let removedCount = 0;
+
+  if (target === 'cancelled_orders') {
+    const before = (db.orders || []).length;
+    db.orders = (db.orders || []).filter((o) => o.status !== 'Cancelled');
+    removedCount = before - db.orders.length;
+  } else if (target === 'all_orders') {
+    removedCount = (db.orders || []).length;
+    db.orders = [];
+  } else if (target === 'quotes') {
+    removedCount = (db.booklistQuotes || []).length;
+    db.booklistQuotes = [];
+  } else if (target === 'purchase_orders') {
+    removedCount = (db.purchaseOrders || []).length;
+    db.purchaseOrders = [];
+  } else if (target === 'customers') {
+    removedCount = (db.users || []).length;
+    db.users = [];
+  } else {
+    return res.status(400).json({ error: 'Invalid cleanup target.' });
+  }
+
+  await saveDB(db);
+  res.json({ ok: true, target, removedCount });
 });
 
 app.post('/api/admin/test-email', requireAdmin, async (req, res) => {

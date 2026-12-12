@@ -436,6 +436,61 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
     }
   };
 
+  const handleDeleteOrder = async (order) => {
+    if (!window.confirm(`Delete order ${order.orderNumber} (${order.customerName})? This cannot be undone.`)) {
+      return;
+    }
+    try {
+      await apiFetch(`/api/admin/orders/${order.id}`, { method: 'DELETE' });
+      showToast(`Order ${order.orderNumber} deleted.`);
+      await loadAllAdminData();
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
+  const handleDownloadExport = async (endpoint, fallbackFilename) => {
+    try {
+      const adminToken = localStorage.getItem('spb_admin_token') || token;
+      const res = await fetch(endpoint, {
+        headers: adminToken ? { Authorization: `Bearer ${adminToken}` } : {},
+      });
+      if (!res.ok) throw new Error('Export failed.');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fallbackFilename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      showToast(`Downloaded ${fallbackFilename}`);
+    } catch (err) {
+      showToast(err.message || 'Could not export data.');
+    }
+  };
+
+  const handleClearDatabase = async (target, label) => {
+    if (
+      !window.confirm(
+        `Are you sure you want to permanently delete ${label}? Consider exporting a database backup first.`
+      )
+    ) {
+      return;
+    }
+    try {
+      const res = await apiFetch('/api/admin/database/clear', {
+        method: 'DELETE',
+        body: JSON.stringify({ target }),
+      });
+      showToast(`Deleted ${res.removedCount} item(s) from ${label}.`);
+      await loadAllAdminData();
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
   const handleAddCategory = async (e) => {
     e.preventDefault();
     if (!newCategoryName.trim()) return;
@@ -1197,8 +1252,22 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
                   Update order statuses and send instant WhatsApp updates to customers.
                 </p>
               </div>
-              <div className="flex flex-wrap gap-1.5">
-                {['All', ...ORDER_STATUSES].map((st) => (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleDownloadExport(
+                      '/api/admin/orders/export-csv',
+                      `orders-${new Date().toISOString().slice(0, 10)}.csv`
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#1E3A5F] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#1E3A5F] hover:bg-[#1E3A5F] hover:text-white"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Export CSV
+                </button>
+                <div className="flex flex-wrap gap-1.5">
+                  {['All', ...ORDER_STATUSES].map((st) => (
                   <button
                     key={st}
                     onClick={() => setOrderFilter(st)}
@@ -1211,6 +1280,7 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
                     {st}
                   </button>
                 ))}
+                </div>
               </div>
             </div>
 
@@ -1302,6 +1372,16 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
                           <MessageCircle className="h-3.5 w-3.5" />
                           WhatsApp
                         </a>
+
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteOrder(o)}
+                          className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                          title="Delete order"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Delete
+                        </button>
                       </div>
                     </div>
 
@@ -2389,6 +2469,97 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
             >
               Save All Settings
             </button>
+
+            {/* Section 5: Database Export & Cleanup */}
+            <div className="rounded-2xl border border-[#EAE2D6] bg-white p-5 sm:p-6 space-y-4">
+              <div className="border-b border-[#EFE8DC] pb-3">
+                <h2 className="font-display text-lg font-bold text-[#1E3A5F]">
+                  Database Export &amp; Cleanup
+                </h2>
+                <p className="text-xs text-[#6B7280]">
+                  Download a full JSON backup of your store database or orders CSV, or permanently
+                  delete old records.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleDownloadExport(
+                      '/api/admin/database/export',
+                      `satish-pustak-backup-${new Date().toISOString().slice(0, 10)}.json`
+                    )
+                  }
+                  className="inline-flex items-center gap-2 rounded-full bg-[#1E3A5F] px-5 py-2.5 text-xs font-semibold text-white hover:bg-[#162C49]"
+                >
+                  <Download className="h-4 w-4" />
+                  Export Full Database (JSON)
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleDownloadExport(
+                      '/api/admin/orders/export-csv',
+                      `orders-${new Date().toISOString().slice(0, 10)}.csv`
+                    )
+                  }
+                  className="inline-flex items-center gap-2 rounded-full border border-[#1E3A5F] bg-white px-5 py-2.5 text-xs font-semibold text-[#1E3A5F] hover:bg-[#1E3A5F] hover:text-white"
+                >
+                  <Download className="h-4 w-4" />
+                  Export Orders (CSV)
+                </button>
+              </div>
+
+              <div className="border-t border-[#EFE8DC] pt-4">
+                <div className="mb-2.5 text-xs font-bold uppercase tracking-wider text-rose-700">
+                  Delete Records (Permanent)
+                </div>
+                <div className="flex flex-wrap gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => handleClearDatabase('cancelled_orders', 'all cancelled orders')}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete Cancelled Orders
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleClearDatabase('all_orders', 'ALL orders')}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-rose-300 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete All Orders ({orders.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleClearDatabase('quotes', 'all booklist quotes')}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete All Booklist Quotes ({quotes.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleClearDatabase('purchase_orders', 'all purchase orders')}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-rose-200 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete All Purchase Orders ({purchaseOrders.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleClearDatabase('customers', 'all customer accounts')}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-rose-300 bg-rose-50 px-4 py-2 text-xs font-semibold text-rose-800 hover:bg-rose-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete All Customer Accounts ({customers.length})
+                  </button>
+                </div>
+              </div>
+            </div>
           </form>
         )}
       </main>
