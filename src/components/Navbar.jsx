@@ -41,19 +41,13 @@ export default function Navbar({
           href="#top"
           className="flex min-w-0 flex-1 sm:flex-none items-center gap-2 sm:gap-3 group"
         >
-          {settings.logoUrl ? (
-            <div className="flex h-9 w-9 sm:h-11 sm:w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#E2D9CB] bg-white p-1 shadow-xs transition-transform group-hover:scale-105">
-              <img
-                src={settings.logoUrl}
-                alt={settings.shopName || 'Shop Logo'}
-                className="h-full w-full object-contain"
-              />
-            </div>
-          ) : (
-            <div className="flex h-9 w-9 sm:h-11 sm:w-11 shrink-0 items-center justify-center rounded-xl bg-[#1E3A5F] text-[#FAF7F2] shadow-sm transition-transform group-hover:scale-105">
-              <BookOpen className="h-4 w-4 sm:h-5 sm:w-5" />
-            </div>
-          )}
+          <div className="flex h-9 w-9 sm:h-11 sm:w-11 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#E2D9CB] bg-white p-0.5 shadow-xs transition-transform group-hover:scale-105">
+            <img
+              src={settings.logoUrl || '/images/logo.jpg'}
+              alt={settings.shopName || 'Shop Logo'}
+              className="h-full w-full object-contain"
+            />
+          </div>
           <div className="min-w-0">
             <div className="truncate font-display text-sm font-bold leading-tight text-[#1E3A5F] sm:text-xl">
               {settings.shopName || 'Satish Pustak Bhandar'}

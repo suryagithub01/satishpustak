@@ -137,14 +137,12 @@ export default function InvoiceModal({ order, settings, initialMode = 'invoice',
 
               <div className="parcel-top flex items-center justify-between border-b-2 border-[#1F242D] pb-3 mb-4">
                 <div className="flex items-center gap-2.5">
-                  {settings?.logoUrl && (
-                    <img
-                      src={settings.logoUrl}
-                      alt="Logo"
-                      style={{ height: 36, width: 36, objectFit: 'contain' }}
-                      className="h-9 w-9 rounded-md border border-[#EAE2D6] object-contain p-0.5"
-                    />
-                  )}
+                  <img
+                    src={settings?.logoUrl || '/images/logo.jpg'}
+                    alt="Logo"
+                    style={{ height: 36, width: 36, objectFit: 'contain' }}
+                    className="h-9 w-9 rounded-md border border-[#EAE2D6] object-contain p-0.5"
+                  />
                   <div>
                     <div className="font-display text-base font-bold text-[#1E3A5F]">
                       {settings?.shopName || 'Satish Pustak Bhandar'}
@@ -224,14 +222,12 @@ export default function InvoiceModal({ order, settings, initialMode = 'invoice',
             <div className="rounded-xl border border-[#EAE2D6] p-5 text-sm">
               <div className="header flex flex-wrap items-start justify-between gap-4 border-b-2 border-[#1E3A5F] pb-4">
                 <div className="flex items-start gap-3">
-                  {settings?.logoUrl && (
-                    <img
-                      src={settings.logoUrl}
-                      alt="Logo"
-                      style={{ height: 48, width: 48, objectFit: 'contain' }}
-                      className="h-12 w-12 rounded-lg border border-[#EAE2D6] object-contain p-1"
-                    />
-                  )}
+                  <img
+                    src={settings?.logoUrl || '/images/logo.jpg'}
+                    alt="Logo"
+                    style={{ height: 48, width: 48, objectFit: 'contain' }}
+                    className="h-12 w-12 rounded-lg border border-[#EAE2D6] object-contain p-1"
+                  />
                   <div>
                     <h1 className="shop-name font-display text-xl font-bold text-[#1E3A5F]">
                       {settings?.shopName || 'Satish Pustak Bhandar'}

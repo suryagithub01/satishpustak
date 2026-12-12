@@ -540,19 +540,13 @@ export default function Storefront({
         <div className="mx-auto grid max-w-7xl grid-cols-1 gap-10 px-4 py-12 sm:px-6 md:grid-cols-3 lg:px-8">
           <div>
             <div className="flex items-center gap-2.5">
-              {settings.logoUrl ? (
-                <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl border border-[#E2D9CB] bg-white p-1">
-                  <img
-                    src={settings.logoUrl}
-                    alt={settings.shopName}
-                    className="h-full w-full object-contain"
-                  />
-                </div>
-              ) : (
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#1E3A5F] text-white">
-                  <BookOpen className="h-5 w-5" />
-                </div>
-              )}
+              <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl border border-[#E2D9CB] bg-white p-0.5">
+                <img
+                  src={settings.logoUrl || '/images/logo.jpg'}
+                  alt={settings.shopName}
+                  className="h-full w-full object-contain"
+                />
+              </div>
               <div className="font-display text-xl font-bold text-[#1E3A5F]">
                 {settings.shopName}
               </div>

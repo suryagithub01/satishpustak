@@ -16,7 +16,7 @@ const DEFAULT_SECRET = process.env.AUTH_SECRET || 'spb-satish-pustak-bhandar-hma
 const DEFAULT_SETTINGS = {
   shopName: 'Satish Pustak Bhandar',
   tagline: 'Books, Fine Stationery & Thoughtful Gifts',
-  logoUrl: '',
+  logoUrl: '/images/logo.jpg',
   heroImageUrl: '/images/hero-banner.jpg',
   heroTitle: 'Satish Pustak Bhandar',
   heroSubtitle:

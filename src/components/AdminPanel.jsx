@@ -535,13 +535,11 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
       {/* Mobile Top Bar */}
       <div className="sticky top-0 z-30 flex items-center justify-between bg-[#1E3A5F] px-4 py-3 text-white shadow-sm lg:hidden">
         <div className="flex items-center gap-2.5 min-w-0">
-          {settings?.logoUrl ? (
-            <img
-              src={settings.logoUrl}
-              alt="Logo"
-              className="h-8 w-8 rounded-lg bg-white object-contain p-0.5 shrink-0"
-            />
-          ) : null}
+          <img
+            src={settings?.logoUrl || '/images/logo.jpg'}
+            alt="Logo"
+            className="h-8 w-8 rounded-lg bg-white object-contain p-0.5 shrink-0"
+          />
           <div className="truncate">
             <div className="truncate font-display text-base font-bold">
               {settings?.shopName || 'Satish Pustak Bhandar'}
@@ -574,13 +572,11 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
       >
         <div>
           <div className="hidden lg:flex items-center gap-3 border-b border-white/10 px-5 py-5">
-            {settings?.logoUrl ? (
-              <img
-                src={settings.logoUrl}
-                alt="Shop Logo"
-                className="h-10 w-10 rounded-xl bg-white object-contain p-1 shrink-0"
-              />
-            ) : null}
+            <img
+              src={settings?.logoUrl || '/images/logo.jpg'}
+              alt="Shop Logo"
+              className="h-10 w-10 rounded-xl bg-white object-contain p-1 shrink-0"
+            />
             <div className="min-w-0">
               <div className="truncate font-display text-base font-bold leading-snug">
                 {settings?.shopName || 'Satish Pustak Bhandar'}
@@ -1639,17 +1635,11 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
                   </label>
                   <div className="mt-3 flex flex-wrap items-center gap-4">
                     <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-[#E2D9CB] bg-white p-1.5">
-                      {settings.logoUrl ? (
-                        <img
-                          src={settings.logoUrl}
-                          alt="Shop Logo Preview"
-                          className="h-full w-full object-contain"
-                        />
-                      ) : (
-                        <span className="text-[11px] font-semibold text-[#9A9185] text-center">
-                          Default Icon
-                        </span>
-                      )}
+                      <img
+                        src={settings.logoUrl || '/images/logo.jpg'}
+                        alt="Shop Logo Preview"
+                        className="h-full w-full object-contain"
+                      />
                     </div>
                     <div className="flex-1 min-w-[200px] space-y-2">
                       <input
