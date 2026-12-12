@@ -256,9 +256,23 @@ function buildDashboardData(db) {
 
 app.get('/api/store', async (_req, res) => {
   const db = await loadDB();
-  const { smtpPass, smtpUser, smtpHost, smtpPort, smtpFrom, ...publicSettings } = db.settings || {};
+  const {
+    smtpPass,
+    smtpUser,
+    smtpHost,
+    smtpPort,
+    smtpFrom,
+    razorpayKeySecret,
+    ...publicSettings
+  } = db.settings || {};
+  const rzpKeyId = (publicSettings.razorpayKeyId || process.env.RAZORPAY_KEY_ID || '').trim();
+  const rzpKeySecret = (razorpayKeySecret || process.env.RAZORPAY_KEY_SECRET || '').trim();
   res.json({
-    settings: publicSettings,
+    settings: {
+      ...publicSettings,
+      razorpayKeyId: rzpKeyId,
+      razorpayEnabled: Boolean(rzpKeyId && rzpKeySecret),
+    },
     categories: db.categories,
     products: db.products.filter((p) => p.active !== false),
   });
@@ -326,6 +340,119 @@ app.post('/api/booklist-quotes', upload.single('photo'), async (req, res) => {
   res.status(201).json({ quote });
 });
 
+function getRazorpayCredentials(settings) {
+  const keyId = (settings?.razorpayKeyId || process.env.RAZORPAY_KEY_ID || '').trim();
+  const keySecret = (settings?.razorpayKeySecret || process.env.RAZORPAY_KEY_SECRET || '').trim();
+  return { keyId, keySecret };
+}
+
+function verifyRazorpaySignature(orderId, paymentId, signature, keySecret) {
+  if (!orderId || !paymentId || !signature || !keySecret) return false;
+  const expected = crypto
+    .createHmac('sha256', keySecret)
+    .update(`${orderId}|${paymentId}`)
+    .digest('hex');
+  const expectedBuf = Buffer.from(expected, 'utf8');
+  const actualBuf = Buffer.from(String(signature), 'utf8');
+  if (expectedBuf.length !== actualBuf.length) return false;
+  return crypto.timingSafeEqual(expectedBuf, actualBuf);
+}
+
+function computeOrderTotals(db, items, couponCode) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return { error: 'Your cart is empty.' };
+  }
+  const resolvedItems = [];
+  let subtotal = 0;
+
+  for (const item of items) {
+    const product = db.products.find((p) => p.id === item.productId);
+    if (!product) {
+      return { error: `Product not found: ${item.productId}` };
+    }
+    const qty = Math.max(1, parseInt(item.quantity, 10) || 1);
+    if (product.stock < qty) {
+      return { error: `Only ${product.stock} left in stock for "${product.name}".` };
+    }
+    resolvedItems.push({
+      productId: product.id,
+      name: product.name,
+      price: product.price,
+      quantity: qty,
+      image: product.image,
+    });
+    subtotal += product.price * qty;
+  }
+
+  const couponResult = calculateCouponDiscount(db, couponCode, subtotal);
+  if (couponResult.error) {
+    return { error: couponResult.error };
+  }
+  const discount = couponResult.discount || 0;
+  const discountedSubtotal = Math.max(0, subtotal - discount);
+  const deliveryCharge =
+    discountedSubtotal >= (db.settings.freeDeliveryAbove ?? 499)
+      ? 0
+      : (db.settings.deliveryCharge ?? 40);
+  const total = discountedSubtotal + deliveryCharge;
+
+  return {
+    resolvedItems,
+    subtotal,
+    discount,
+    couponCode: couponResult.coupon ? couponResult.coupon.code : '',
+    deliveryCharge,
+    total,
+  };
+}
+
+app.post('/api/payments/razorpay/order', async (req, res) => {
+  const { items, couponCode } = req.body || {};
+  const db = await loadDB();
+  const { keyId, keySecret } = getRazorpayCredentials(db.settings);
+  if (!keyId || !keySecret) {
+    return res.status(400).json({ error: 'Razorpay is not configured yet in store settings.' });
+  }
+
+  const totals = computeOrderTotals(db, items, couponCode);
+  if (totals.error) {
+    return res.status(400).json({ error: totals.error });
+  }
+  if (totals.total <= 0) {
+    return res.status(400).json({ error: 'Order amount must be greater than ₹0 for online payment.' });
+  }
+
+  try {
+    const auth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
+    const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${auth}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        amount: Math.round(totals.total * 100),
+        currency: 'INR',
+        receipt: `spb_${Date.now()}`,
+      }),
+    });
+    const rzpData = await rzpRes.json();
+    if (!rzpRes.ok) {
+      return res.status(400).json({
+        error: rzpData?.error?.description || 'Failed to initialize Razorpay payment.',
+      });
+    }
+    res.json({
+      orderId: rzpData.id,
+      amount: rzpData.amount,
+      currency: rzpData.currency,
+      keyId,
+    });
+  } catch (err) {
+    res.status(502).json({ error: err.message || 'Could not reach Razorpay gateway.' });
+  }
+});
+
 app.post('/api/orders', async (req, res) => {
   const {
     customerName,
@@ -339,6 +466,9 @@ app.post('/api/orders', async (req, res) => {
     couponCode,
     accountPassword,
     items,
+    razorpayOrderId,
+    razorpayPaymentId,
+    razorpaySignature,
   } = req.body || {};
 
   if (!customerName?.trim() || !phone?.trim() || !address?.trim()) {
@@ -351,51 +481,23 @@ app.post('/api/orders', async (req, res) => {
   if (!resolvedEmail || !resolvedEmail.includes('@')) {
     return res.status(400).json({ error: 'A valid email address is required for order confirmation.' });
   }
-  if (!Array.isArray(items) || items.length === 0) {
-    return res.status(400).json({ error: 'Your cart is empty.' });
+  const totals = computeOrderTotals(db, items, couponCode);
+  if (totals.error) {
+    return res.status(400).json({ error: totals.error });
   }
+  const { resolvedItems, subtotal, discount, couponCode: appliedCouponCode, deliveryCharge, total } = totals;
 
-  const resolvedItems = [];
-  let subtotal = 0;
-
-  for (const item of items) {
-    const product = db.products.find((p) => p.id === item.productId);
-    if (!product) {
-      return res.status(400).json({ error: `Product not found: ${item.productId}` });
+  if (paymentMethod === 'Razorpay') {
+    const { keySecret } = getRazorpayCredentials(db.settings);
+    if (!verifyRazorpaySignature(razorpayOrderId, razorpayPaymentId, razorpaySignature, keySecret)) {
+      return res.status(400).json({ error: 'Razorpay payment verification failed. Please contact support if amount was debited.' });
     }
-    const qty = Math.max(1, parseInt(item.quantity, 10) || 1);
-    if (product.stock < qty) {
-      return res.status(400).json({
-        error: `Only ${product.stock} left in stock for "${product.name}".`,
-      });
-    }
-    resolvedItems.push({
-      productId: product.id,
-      name: product.name,
-      price: product.price,
-      quantity: qty,
-      image: product.image,
-    });
-    subtotal += product.price * qty;
   }
 
   for (const ri of resolvedItems) {
     const prod = db.products.find((p) => p.id === ri.productId);
     if (prod) prod.stock = Math.max(0, prod.stock - ri.quantity);
   }
-
-  const couponResult = calculateCouponDiscount(db, couponCode, subtotal);
-  if (couponResult.error) {
-    return res.status(400).json({ error: couponResult.error });
-  }
-  const discount = couponResult.discount || 0;
-  const discountedSubtotal = Math.max(0, subtotal - discount);
-
-  const deliveryCharge =
-    discountedSubtotal >= (db.settings.freeDeliveryAbove ?? 499)
-      ? 0
-      : (db.settings.deliveryCharge ?? 40);
-  const total = discountedSubtotal + deliveryCharge;
 
   const seq = db.nextOrderSeq || 1001;
   db.nextOrderSeq = seq + 1;
@@ -457,12 +559,20 @@ app.post('/api/orders', async (req, res) => {
     pincode: (pincode || '').trim(),
     notes: (notes || '').trim(),
     paymentMethod: paymentMethod || 'COD',
-    paymentStatus: paymentMethod === 'WhatsApp UPI' ? 'UPI Pending Verification' : 'Pay on Delivery',
+    paymentStatus:
+      paymentMethod === 'Razorpay'
+        ? 'Paid (Razorpay)'
+        : paymentMethod === 'WhatsApp UPI'
+          ? 'UPI Pending Verification'
+          : 'Pay on Delivery',
+    ...(paymentMethod === 'Razorpay'
+      ? { razorpayOrderId, razorpayPaymentId }
+      : {}),
     status: 'Pending',
     items: resolvedItems,
     subtotal,
     discount,
-    couponCode: couponResult.coupon ? couponResult.coupon.code : '',
+    couponCode: appliedCouponCode,
     deliveryCharge,
     total,
     createdAt: new Date().toISOString(),
@@ -1202,6 +1312,8 @@ app.put('/api/admin/settings', requireAdmin, async (req, res) => {
     'gstNumber',
     'announcementBanner',
     'upiId',
+    'razorpayKeyId',
+    'razorpayKeySecret',
     'smtpHost',
     'smtpUser',
     'smtpPass',

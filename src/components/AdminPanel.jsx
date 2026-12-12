@@ -1940,6 +1940,34 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
 
                 <div>
                   <label className="mb-1 block text-xs font-semibold text-[#374151]">
+                    Razorpay Key ID (Optional — enables Online Payment)
+                  </label>
+                  <input
+                    type="text"
+                    value={settings.razorpayKeyId || ''}
+                    onChange={(e) => setSettings({ ...settings, razorpayKeyId: e.target.value })}
+                    placeholder="rzp_live_... or rzp_test_..."
+                    className="w-full rounded-xl border border-[#E2D9CB] px-3.5 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#374151]">
+                    Razorpay Key Secret
+                  </label>
+                  <input
+                    type="password"
+                    value={settings.razorpayKeySecret || ''}
+                    onChange={(e) =>
+                      setSettings({ ...settings, razorpayKeySecret: e.target.value })
+                    }
+                    placeholder="Enter Razorpay Key Secret"
+                    className="w-full rounded-xl border border-[#E2D9CB] px-3.5 py-2 text-sm"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#374151]">
                     Free Delivery Above (₹)
                   </label>
                   <input

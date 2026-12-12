@@ -37,6 +37,8 @@ const DEFAULT_SETTINGS = {
   announcementBanner:
     'Free Local Delivery on orders above ₹499  •  Instant WhatsApp Ordering & Gift Wrapping Available',
   upiId: 'satishpustak@upi',
+  razorpayKeyId: '',
+  razorpayKeySecret: '',
   smtpHost: '',
   smtpPort: 587,
   smtpUser: '',

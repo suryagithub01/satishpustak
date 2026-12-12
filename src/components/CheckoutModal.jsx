@@ -113,26 +113,83 @@ export default function CheckoutModal({
     }
   };
 
+  const placeFinalOrder = async (extraFields = {}) => {
+    const data = await apiFetch('/api/orders', {
+      method: 'POST',
+      body: JSON.stringify({
+        ...form,
+        ...extraFields,
+        couponCode: appliedCoupon ? appliedCoupon.code : '',
+        items: cart.map((c) => ({ productId: c.productId, quantity: c.quantity })),
+      }),
+    });
+    setPlacedOrder(data.order);
+    setEmailStatus(data.emailStatus || null);
+    setAccountCreated(Boolean(data.isNewAccount));
+    onOrderPlaced(data);
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     setSubmitting(true);
     try {
-      const data = await apiFetch('/api/orders', {
-        method: 'POST',
-        body: JSON.stringify({
-          ...form,
-          couponCode: appliedCoupon ? appliedCoupon.code : '',
-          items: cart.map((c) => ({ productId: c.productId, quantity: c.quantity })),
-        }),
-      });
-      setPlacedOrder(data.order);
-      setEmailStatus(data.emailStatus || null);
-      setAccountCreated(Boolean(data.isNewAccount));
-      onOrderPlaced(data);
+      if (form.paymentMethod === 'Razorpay') {
+        if (!window.Razorpay) {
+          throw new Error('Razorpay checkout failed to load. Please refresh and try again.');
+        }
+        const rzpOrder = await apiFetch('/api/payments/razorpay/order', {
+          method: 'POST',
+          body: JSON.stringify({
+            couponCode: appliedCoupon ? appliedCoupon.code : '',
+            items: cart.map((c) => ({ productId: c.productId, quantity: c.quantity })),
+          }),
+        });
+
+        const options = {
+          key: rzpOrder.keyId,
+          amount: rzpOrder.amount,
+          currency: rzpOrder.currency || 'INR',
+          name: settings.shopName || 'Satish Pustak Bhandar',
+          description: `Order payment (${cart.reduce((s, i) => s + i.quantity, 0)} items)`,
+          order_id: rzpOrder.orderId,
+          prefill: {
+            name: form.customerName,
+            email: form.customerEmail,
+            contact: form.phone,
+          },
+          theme: { color: '#1E3A5F' },
+          handler: async (response) => {
+            try {
+              await placeFinalOrder({
+                razorpayOrderId: response.razorpay_order_id,
+                razorpayPaymentId: response.razorpay_payment_id,
+                razorpaySignature: response.razorpay_signature,
+              });
+            } catch (err) {
+              setError(err.message || 'Payment succeeded but order creation failed.');
+            } finally {
+              setSubmitting(false);
+            }
+          },
+          modal: {
+            ondismiss: () => setSubmitting(false),
+          },
+        };
+
+        const rzp = new window.Razorpay(options);
+        rzp.on('payment.failed', (resp) => {
+          setError(resp?.error?.description || 'Razorpay payment failed. Please try again.');
+          setSubmitting(false);
+        });
+        rzp.open();
+        return;
+      }
+
+      await placeFinalOrder();
+      setSubmitting(false);
     } catch (err) {
       setError(err.message || 'Could not place order. Please try again.');
-    } finally {
       setSubmitting(false);
     }
   };
@@ -467,23 +524,31 @@ export default function CheckoutModal({
                 <label className="mb-1.5 block text-xs font-semibold text-[#374151]">
                   Payment Method
                 </label>
-                <div className="grid grid-cols-2 gap-3">
-                  {['COD', 'WhatsApp UPI'].map((method) => (
+                <div
+                  className={`grid gap-3 ${
+                    settings.razorpayEnabled ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2'
+                  }`}
+                >
+                  {[
+                    ...(settings.razorpayEnabled
+                      ? [{ id: 'Razorpay', title: 'Pay Online', sub: 'UPI, Cards, NetBanking' }]
+                      : []),
+                    { id: 'COD', title: 'Cash on Delivery', sub: 'Pay at your doorstep' },
+                    { id: 'WhatsApp UPI', title: 'Scan UPI QR Code', sub: 'GPay / PhonePe / Paytm' },
+                  ].map((method) => (
                     <button
                       type="button"
-                      key={method}
-                      onClick={() => setForm({ ...form, paymentMethod: method })}
+                      key={method.id}
+                      onClick={() => setForm({ ...form, paymentMethod: method.id })}
                       className={`rounded-xl border px-3.5 py-2.5 text-left text-sm font-semibold transition ${
-                        form.paymentMethod === method
+                        form.paymentMethod === method.id
                           ? 'border-[#1E3A5F] bg-[#1E3A5F]/5 text-[#1E3A5F]'
                           : 'border-[#E2D9CB] text-[#4B5563] hover:bg-[#FAF7F2]'
                       }`}
                     >
-                      {method === 'COD' ? 'Cash on Delivery' : 'Scan UPI QR Code'}
+                      {method.title}
                       <span className="block text-[11px] font-normal text-[#6B7280]">
-                        {method === 'COD'
-                          ? 'Pay at your doorstep'
-                          : 'GPay / PhonePe / Paytm'}
+                        {method.sub}
                       </span>
                     </button>
                   ))}
