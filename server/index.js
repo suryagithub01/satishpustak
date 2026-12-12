@@ -1195,6 +1195,7 @@ app.put('/api/admin/settings', requireAdmin, async (req, res) => {
     'email',
     'address',
     'googleMapsUrl',
+    'mapEmbedUrl',
     'openingHours',
     'instagramUrl',
     'facebookUrl',

@@ -27,6 +27,7 @@ const DEFAULT_SETTINGS = {
   email: 'orders@satishpustakbhandar.in',
   address: 'Main Market Road, Near Gandhi Chowk, City Center',
   googleMapsUrl: 'https://maps.google.com/?q=Main+Market+Road+Gandhi+Chowk',
+  mapEmbedUrl: '',
   openingHours: 'Mon–Sat: 9:30 AM – 8:30 PM | Sun: 11:00 AM – 6:00 PM',
   instagramUrl: '',
   facebookUrl: '',

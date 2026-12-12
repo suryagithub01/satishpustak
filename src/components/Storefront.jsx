@@ -87,6 +87,39 @@ export default function Storefront({
     `Namaste ${settings.shopName}! I want to inquire about bulk school/office stationery or customized festive gift hampers.`
   );
 
+  const { embedUrl: mapEmbedUrl, directionsUrl: mapDirectionsUrl } = useMemo(() => {
+    const fallbackQuery =
+      [settings.shopName, settings.address].filter(Boolean).join(', ') ||
+      'Satish Pustak Bhandar, Ekta chowk, Dalmianagar';
+    const customEmbed = (settings.mapEmbedUrl || '').trim();
+    const mapsUrl = (settings.googleMapsUrl || '').trim();
+
+    let embedQuery = fallbackQuery;
+    if (mapsUrl) {
+      const coordMatch = mapsUrl.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
+      if (coordMatch) {
+        embedQuery = `${coordMatch[1]},${coordMatch[2]}`;
+      } else {
+        try {
+          const parsed = new URL(mapsUrl);
+          const q = parsed.searchParams.get('q') || parsed.searchParams.get('query');
+          if (q) embedQuery = q;
+        } catch {
+          // Use fallbackQuery if URL is malformed
+        }
+      }
+    }
+
+    return {
+      embedUrl:
+        customEmbed ||
+        `https://maps.google.com/maps?q=${encodeURIComponent(embedQuery)}&t=&z=15&ie=UTF8&iwloc=&output=embed`,
+      directionsUrl:
+        mapsUrl ||
+        `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(fallbackQuery)}`,
+    };
+  }, [settings.shopName, settings.address, settings.mapEmbedUrl, settings.googleMapsUrl]);
+
   return (
     <div id="top">
       {/* HERO SECTION */}
@@ -470,17 +503,15 @@ export default function Storefront({
                 Visit or Contact {settings.shopName}
               </h2>
             </div>
-            {settings.googleMapsUrl && (
-              <a
-                href={settings.googleMapsUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex w-fit items-center gap-1.5 rounded-full border border-[#1E3A5F] px-4 py-2 text-xs font-semibold text-[#1E3A5F] transition hover:bg-[#1E3A5F] hover:text-white"
-              >
-                <MapPin className="h-3.5 w-3.5" />
-                Get Directions on Maps
-              </a>
-            )}
+            <a
+              href={mapDirectionsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex w-fit items-center gap-1.5 rounded-full border border-[#1E3A5F] px-4 py-2 text-xs font-semibold text-[#1E3A5F] transition hover:bg-[#1E3A5F] hover:text-white"
+            >
+              <MapPin className="h-3.5 w-3.5" />
+              Get Directions on Maps
+            </a>
           </div>
 
           <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -531,6 +562,37 @@ export default function Storefront({
                 </div>
               </div>
             </div>
+          </div>
+
+          {/* Embedded Interactive Store Location Map */}
+          <div
+            id="store-map"
+            className="mt-6 overflow-hidden rounded-2xl border border-[#EAE2D6] bg-[#FAF7F2]"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#EAE2D6] bg-[#FAF7F2] px-4 py-3">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#1E3A5F]">
+                <MapPin className="h-4 w-4 shrink-0 text-[#D96B27]" />
+                <span>
+                  Store Location — {settings.address}
+                </span>
+              </div>
+              <a
+                href={mapDirectionsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-xs font-bold text-[#D96B27] hover:underline"
+              >
+                Open in Google Maps →
+              </a>
+            </div>
+            <iframe
+              title={`Map of ${settings.shopName || 'Satish Pustak Bhandar'}`}
+              src={mapEmbedUrl}
+              className="h-72 w-full border-0 sm:h-80"
+              loading="lazy"
+              referrerPolicy="no-referrer-when-downgrade"
+              allowFullScreen
+            />
           </div>
         </div>
       </section>
