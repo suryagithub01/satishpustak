@@ -239,6 +239,7 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
     if (!token) return;
     loadAllAdminData();
     const timer = setInterval(() => {
+      if (document.hidden) return;
       apiFetch('/api/admin/bootstrap')
         .then((data) => {
           const nextOrders = data.orders || [];
@@ -425,14 +426,17 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
   };
 
   const handleUpdateOrderStatus = async (orderId, status) => {
+    const prevOrders = orders;
+    setOrders((curr) => curr.map((o) => (o.id === orderId ? { ...o, status } : o)));
     try {
       await apiFetch(`/api/admin/orders/${orderId}/status`, {
         method: 'PATCH',
         body: JSON.stringify({ status }),
       });
       showToast(`Order marked as ${status}`);
-      await loadAllAdminData();
+      loadAllAdminData();
     } catch (err) {
+      setOrders(prevOrders);
       showToast(err.message);
     }
   };
@@ -441,11 +445,14 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
     if (!window.confirm(`Delete order ${order.orderNumber} (${order.customerName})? This cannot be undone.`)) {
       return;
     }
+    const prevOrders = orders;
+    setOrders((curr) => curr.filter((o) => o.id !== order.id));
     try {
       await apiFetch(`/api/admin/orders/${order.id}`, { method: 'DELETE' });
       showToast(`Order ${order.orderNumber} deleted.`);
-      await loadAllAdminData();
+      loadAllAdminData();
     } catch (err) {
+      setOrders(prevOrders);
       showToast(err.message);
     }
   };
@@ -645,8 +652,7 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
       }
       setNewPassword('');
       showToast('Store settings saved to server!');
-      await loadAllAdminData();
-      await onStoreMutated();
+      await Promise.all([loadAllAdminData(), onStoreMutated()]);
     } catch (err) {
       showToast(err.message || 'Failed to save settings.');
     } finally {

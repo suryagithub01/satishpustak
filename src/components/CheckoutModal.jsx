@@ -135,12 +135,42 @@ export default function CheckoutModal({
     onOrderPlaced(data);
   };
 
+  const loadRazorpayScript = () =>
+    new Promise((resolve, reject) => {
+      if (window.Razorpay) {
+        resolve(window.Razorpay);
+        return;
+      }
+      const existing = document.querySelector('script[data-razorpay-checkout="true"]');
+      if (existing) {
+        existing.addEventListener('load', () => resolve(window.Razorpay), { once: true });
+        existing.addEventListener('error', () => reject(new Error('Razorpay failed to load.')), {
+          once: true,
+        });
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+      script.async = true;
+      script.dataset.razorpayCheckout = 'true';
+      script.onload = () => resolve(window.Razorpay);
+      script.onerror = () => reject(new Error('Razorpay checkout failed to load. Please refresh and try again.'));
+      document.body.appendChild(script);
+    });
+
+  useEffect(() => {
+    if (isOpen && settings.razorpayEnabled && !window.Razorpay) {
+      loadRazorpayScript().catch(() => {});
+    }
+  }, [isOpen, settings.razorpayEnabled]);
+
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     setSubmitting(true);
     try {
       if (form.paymentMethod === 'Razorpay') {
+        await loadRazorpayScript();
         if (!window.Razorpay) {
           throw new Error('Razorpay checkout failed to load. Please refresh and try again.');
         }

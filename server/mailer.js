@@ -86,24 +86,19 @@ export function buildOrderEmailHtml(order, settings) {
 </html>`;
 }
 
-export async function sendOrderConfirmationEmail(order, settings) {
-  const to = String(order.customerEmail || '').trim();
-  if (!to) {
-    return { sent: false, mode: 'skipped', reason: 'No customer email provided' };
-  }
-
-  const html = buildOrderEmailHtml(order, settings);
-  const subject = `Order Confirmed (${order.orderNumber}) — ${settings?.shopName || 'Satish Pustak Bhandar'}`;
-
-  const fileName = `order-${order.orderNumber}.html`;
-  const localPreviewUrl = await savePublicFile('emails', fileName, Buffer.from(html, 'utf8'), 'text/html');
-
+async function sendWithSmtpOrPreview({ mailOptions, html, previewPrefix, settings }) {
   const smtpHost = (settings?.smtpHost || process.env.SMTP_HOST || '').trim();
   const smtpUser = (settings?.smtpUser || process.env.SMTP_USER || '').trim();
   const smtpPass = (settings?.smtpPass || process.env.SMTP_PASS || '').trim();
   const smtpPort = Number(settings?.smtpPort || process.env.SMTP_PORT || 587);
-  const fromEmail =
-    (settings?.smtpFrom || process.env.SMTP_FROM || smtpUser || settings?.email || 'orders@satishpustakbhandar.in').trim();
+  const fromEmail = (
+    settings?.smtpFrom ||
+    process.env.SMTP_FROM ||
+    smtpUser ||
+    settings?.email ||
+    'orders@satishpustakbhandar.in'
+  ).trim();
+  const shopName = settings?.shopName || 'Satish Pustak Bhandar';
 
   if (smtpHost && smtpUser && smtpPass) {
     try {
@@ -116,33 +111,48 @@ export async function sendOrderConfirmationEmail(order, settings) {
         socketTimeout: 5000,
         auth: { user: smtpUser, pass: smtpPass },
       });
-
       await transporter.sendMail({
-        from: `"${settings?.shopName || 'Satish Pustak Bhandar'}" <${fromEmail}>`,
-        to,
-        subject,
+        from: `"${shopName}" <${fromEmail}>`,
+        ...mailOptions,
         html,
       });
-
-      return { sent: true, mode: 'smtp', to, previewUrl: localPreviewUrl };
+      return { sent: true, mode: 'smtp', previewUrl: '' };
     } catch (err) {
-      console.error('SMTP email send failed, falling back to local preview:', err.message);
-      return {
-        sent: false,
-        mode: 'preview',
-        to,
-        previewUrl: localPreviewUrl,
-        error: err.message,
-      };
+      console.error('SMTP email send failed, falling back to preview:', err.message);
+      const previewUrl = await savePublicFile(
+        'emails',
+        `${previewPrefix}-${Date.now()}.html`,
+        Buffer.from(html, 'utf8'),
+        'text/html'
+      );
+      return { sent: false, mode: 'preview', previewUrl, error: err.message };
     }
   }
 
-  return {
-    sent: true,
-    mode: 'preview',
-    to,
-    previewUrl: localPreviewUrl,
-  };
+  const previewUrl = await savePublicFile(
+    'emails',
+    `${previewPrefix}-${Date.now()}.html`,
+    Buffer.from(html, 'utf8'),
+    'text/html'
+  );
+  return { sent: true, mode: 'preview', previewUrl };
+}
+
+export async function sendOrderConfirmationEmail(order, settings) {
+  const to = String(order.customerEmail || '').trim();
+  if (!to) {
+    return { sent: false, mode: 'skipped', reason: 'No customer email provided' };
+  }
+
+  const html = buildOrderEmailHtml(order, settings);
+  const subject = `Order Confirmed (${order.orderNumber}) — ${settings?.shopName || 'Satish Pustak Bhandar'}`;
+  const res = await sendWithSmtpOrPreview({
+    mailOptions: { to, subject },
+    html,
+    previewPrefix: `order-${order.orderNumber}`,
+    settings,
+  });
+  return { ...res, to };
 }
 
 export async function sendPromoEmail({ recipients, subject, message, couponCode, settings }) {
@@ -187,45 +197,18 @@ export async function sendPromoEmail({ recipients, subject, message, couponCode,
 </body>
 </html>`;
 
-  const fileName = `promo-${Date.now()}.html`;
-  const localPreviewUrl = await savePublicFile('emails', fileName, Buffer.from(html, 'utf8'), 'text/html');
-
-  const smtpHost = (settings?.smtpHost || process.env.SMTP_HOST || '').trim();
-  const smtpUser = (settings?.smtpUser || process.env.SMTP_USER || '').trim();
-  const smtpPass = (settings?.smtpPass || process.env.SMTP_PASS || '').trim();
-  const smtpPort = Number(settings?.smtpPort || process.env.SMTP_PORT || 587);
-  const fromEmail =
-    (settings?.smtpFrom || process.env.SMTP_FROM || smtpUser || settings?.email || 'orders@satishpustakbhandar.in').trim();
-
-  if (smtpHost && smtpUser && smtpPass) {
-    try {
-      const transporter = nodemailer.createTransport({
-        host: smtpHost,
-        port: smtpPort,
-        secure: smtpPort === 465,
-        connectionTimeout: 4000,
-        greetingTimeout: 4000,
-        socketTimeout: 5000,
-        auth: { user: smtpUser, pass: smtpPass },
-      });
-      await transporter.sendMail({
-        from: `"${shopName}" <${fromEmail}>`,
-        bcc: cleanRecipients,
-        subject,
-        html,
-      });
-      return { sentCount: cleanRecipients.length, mode: 'smtp', previewUrl: localPreviewUrl };
-    } catch (err) {
-      return {
-        sentCount: 0,
-        mode: 'preview',
-        previewUrl: localPreviewUrl,
-        error: err.message,
-      };
-    }
-  }
-
-  return { sentCount: cleanRecipients.length, mode: 'preview', previewUrl: localPreviewUrl };
+  const res = await sendWithSmtpOrPreview({
+    mailOptions: { bcc: cleanRecipients, subject },
+    html,
+    previewPrefix: 'promo',
+    settings,
+  });
+  return {
+    sentCount: res.sent ? cleanRecipients.length : 0,
+    mode: res.mode,
+    previewUrl: res.previewUrl,
+    ...(res.error ? { error: res.error } : {}),
+  };
 }
 
 export async function sendActivityEmail({ to, customerName, title, badge = 'Account Activity', details = [], highlightCode = '', settings }) {
@@ -270,37 +253,11 @@ export async function sendActivityEmail({ to, customerName, title, badge = 'Acco
 </body>
 </html>`;
 
-  const fileName = `activity-${Date.now()}.html`;
-  const previewUrl = await savePublicFile('emails', fileName, Buffer.from(html, 'utf8'), 'text/html');
-
-  const smtpHost = (settings?.smtpHost || process.env.SMTP_HOST || '').trim();
-  const smtpUser = (settings?.smtpUser || process.env.SMTP_USER || '').trim();
-  const smtpPass = (settings?.smtpPass || process.env.SMTP_PASS || '').trim();
-  const smtpPort = Number(settings?.smtpPort || process.env.SMTP_PORT || 587);
-  const fromEmail =
-    (settings?.smtpFrom || process.env.SMTP_FROM || smtpUser || settings?.email || 'orders@satishpustakbhandar.in').trim();
-
-  if (smtpHost && smtpUser && smtpPass) {
-    try {
-      const transporter = nodemailer.createTransport({
-        host: smtpHost,
-        port: smtpPort,
-        secure: smtpPort === 465,
-        connectionTimeout: 4000,
-        greetingTimeout: 4000,
-        socketTimeout: 5000,
-        auth: { user: smtpUser, pass: smtpPass },
-      });
-      await transporter.sendMail({
-        from: `"${shopName}" <${fromEmail}>`,
-        to: cleanTo,
-        subject: `${title} — ${shopName}`,
-        html,
-      });
-      return { sent: true, mode: 'smtp', to: cleanTo, previewUrl };
-    } catch (err) {
-      return { sent: false, mode: 'preview', to: cleanTo, previewUrl, error: err.message };
-    }
-  }
-  return { sent: true, mode: 'preview', to: cleanTo, previewUrl };
+  const res = await sendWithSmtpOrPreview({
+    mailOptions: { to: cleanTo, subject: `${title} — ${shopName}` },
+    html,
+    previewPrefix: 'activity',
+    settings,
+  });
+  return { ...res, to: cleanTo };
 }
