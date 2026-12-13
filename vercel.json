@@ -1,10 +1,10 @@
 {
-  "buildCommand": "npm run build",
+  "buildCommand": "npm run build && mv dist/index.html dist/_shell.html",
   "outputDirectory": "dist",
   "regions": ["bom1"],
   "functions": {
     "api/index.js": {
-      "includeFiles": "dist/index.html"
+      "includeFiles": "dist/_shell.html"
     }
   },
   "headers": [
@@ -44,6 +44,6 @@
     { "source": "/category/(.*)", "destination": "/api/index.js" },
     { "source": "/api/(.*)", "destination": "/api/index.js" },
     { "source": "/uploads/(.*)", "destination": "/api/index.js" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/(.*)", "destination": "/api/index.js" }
   ]
 }

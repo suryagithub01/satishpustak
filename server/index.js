@@ -1867,6 +1867,10 @@ app.get('/llms.txt', async (req, res) => {
 });
 
 function readHtmlTemplate() {
+  const shellHtml = path.join(DIST_DIR, '_shell.html');
+  if (fs.existsSync(shellHtml)) {
+    return fs.readFileSync(shellHtml, 'utf8');
+  }
   const distHtml = path.join(DIST_DIR, 'index.html');
   if (fs.existsSync(distHtml)) {
     return fs.readFileSync(distHtml, 'utf8');
@@ -2084,8 +2088,8 @@ app.get(['/', '/about', '/contact', '/category/:slug', '/product/:slug'], (req, 
 // Serve built frontend in production
 if (fs.existsSync(DIST_DIR)) {
   app.use(express.static(DIST_DIR));
-  app.get('/{*splat}', (_req, res) => {
-    res.sendFile('index.html', { root: DIST_DIR });
+  app.get('/{*splat}', (req, res, next) => {
+    renderSeoHtml(req, res).catch(next);
   });
 }
 
