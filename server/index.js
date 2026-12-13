@@ -1080,6 +1080,8 @@ app.post('/api/admin/products', requireAdmin, async (req, res) => {
     badge,
     description,
     highlights,
+    seoTitle,
+    seoDescription,
     active,
   } = req.body || {};
 
@@ -1099,6 +1101,9 @@ app.post('/api/admin/products', requireAdmin, async (req, res) => {
     featured: Boolean(featured),
     badge: (badge || '').trim(),
     description: (description || '').trim(),
+    seoTitle: (seoTitle || '').trim(),
+    seoDescription: (seoDescription || '').trim(),
+    reviews: [],
     highlights: Array.isArray(highlights)
       ? highlights.map((h) => String(h).trim()).filter(Boolean)
       : String(highlights || '')
@@ -1142,12 +1147,40 @@ app.put('/api/admin/products/:id', requireAdmin, async (req, res) => {
     featured: body.featured !== undefined ? Boolean(body.featured) : prev.featured,
     badge: body.badge !== undefined ? String(body.badge).trim() : prev.badge,
     description: body.description !== undefined ? String(body.description).trim() : prev.description,
+    seoTitle: body.seoTitle !== undefined ? String(body.seoTitle).trim() : prev.seoTitle || '',
+    seoDescription:
+      body.seoDescription !== undefined ? String(body.seoDescription).trim() : prev.seoDescription || '',
     highlights,
     active: body.active !== undefined ? Boolean(body.active) : prev.active,
   };
 
   await saveDB(db);
   res.json({ product: db.products[idx] });
+});
+
+app.post('/api/products/:id/reviews', async (req, res) => {
+  const { authorName, rating, comment } = req.body || {};
+  const cleanName = String(authorName || '').trim();
+  const numRating = Math.min(5, Math.max(1, parseInt(rating, 10) || 0));
+  const cleanComment = String(comment || '').trim();
+  if (!cleanName || numRating < 1 || !cleanComment) {
+    return res.status(400).json({ error: 'Name, rating (1-5), and review comment are required.' });
+  }
+  const db = await loadDB();
+  const product = (db.products || []).find((p) => p.id === req.params.id && p.active !== false);
+  if (!product) {
+    return res.status(404).json({ error: 'Product not found.' });
+  }
+  const review = {
+    id: `rev-${Date.now()}`,
+    authorName: cleanName,
+    rating: numRating,
+    comment: cleanComment.slice(0, 500),
+    createdAt: new Date().toISOString(),
+  };
+  product.reviews = [review, ...(Array.isArray(product.reviews) ? product.reviews : [])].slice(0, 50);
+  await saveDB(db);
+  res.status(201).json({ product, review });
 });
 
 app.delete('/api/admin/products/:id', requireAdmin, async (req, res) => {
@@ -1984,8 +2017,9 @@ async function renderSeoHtml(req, res) {
     );
     if (product) {
       const cat = (db.categories || []).find((c) => c.id === product.categoryId);
-      title = `${product.name} — ₹${product.price} | ${shopName}`;
+      title = product.seoTitle || `${product.name} — ₹${product.price} | ${shopName}`;
       description =
+        product.seoDescription ||
         product.description ||
         `Buy ${product.name} online for ₹${product.price} at ${shopName}, Dalmianagar. ${
           product.stock > 0 ? 'In stock for fast local delivery or Store Pickup.' : ''
@@ -1994,6 +2028,11 @@ async function renderSeoHtml(req, res) {
       if (product.image) {
         ogImage = product.image.startsWith('http') ? product.image : `${baseUrl}${product.image}`;
       }
+      const reviews = Array.isArray(product.reviews) ? product.reviews : [];
+      const avgRating =
+        reviews.length > 0
+          ? Number((reviews.reduce((s, r) => s + (Number(r.rating) || 5), 0) / reviews.length).toFixed(1))
+          : 0;
       jsonLdBlocks.push({
         '@context': 'https://schema.org',
         '@type': 'Product',
@@ -2003,6 +2042,27 @@ async function renderSeoHtml(req, res) {
         sku: product.sku || product.id,
         category: cat?.name || 'Stationery & Books',
         brand: { '@type': 'Brand', name: shopName },
+        ...(reviews.length > 0
+          ? {
+              aggregateRating: {
+                '@type': 'AggregateRating',
+                ratingValue: avgRating,
+                reviewCount: reviews.length,
+              },
+              review: reviews.slice(0, 5).map((r) => ({
+                '@type': 'Review',
+                author: { '@type': 'Person', name: r.authorName },
+                reviewRating: {
+                  '@type': 'Rating',
+                  ratingValue: r.rating,
+                  bestRating: 5,
+                  worstRating: 1,
+                },
+                reviewBody: r.comment,
+                datePublished: (r.createdAt || '').slice(0, 10),
+              })),
+            }
+          : {}),
         offers: {
           '@type': 'Offer',
           url: canonicalUrl,
@@ -2060,8 +2120,44 @@ async function renderSeoHtml(req, res) {
         },
       });
     }
+  } else if (reqPath === '/about') {
+    title = `About ${shopName} — Books, Stationery & Gift Emporium in Dalmianagar`;
+    description = `Learn about ${shopName} at ${addr}. Serving students, schools, offices, and families in Dalmianagar & Dehri-on-Sone with quality stationery, books, and gift hampers.`;
+    jsonLdBlocks.push({
+      '@context': 'https://schema.org',
+      '@type': 'AboutPage',
+      name: `About ${shopName}`,
+      url: canonicalUrl,
+      description,
+    });
+    jsonLdBlocks.push({
+      '@context': 'https://schema.org',
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        { '@type': 'ListItem', position: 1, name: 'Home', item: `${baseUrl}/` },
+        { '@type': 'ListItem', position: 2, name: 'About Us', item: canonicalUrl },
+      ],
+    });
+  } else if (reqPath === '/contact') {
+    title = `Contact & Visit ${shopName} — Ekta Chowk, Dalmianagar`;
+    description = `Visit ${shopName} at ${addr}. Call or WhatsApp ${s.phone || '+91 8709541447'}. Open ${s.openingHours || 'Mon–Sat: 7:30 AM – 9:30 PM'}.`;
+    jsonLdBlocks.push({
+      '@context': 'https://schema.org',
+      '@type': 'ContactPage',
+      name: `Contact ${shopName}`,
+      url: canonicalUrl,
+      description,
+    });
+    jsonLdBlocks.push({
+      '@context': 'https://schema.org',
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        { '@type': 'ListItem', position: 1, name: 'Home', item: `${baseUrl}/` },
+        { '@type': 'ListItem', position: 2, name: 'Contact & Directions', item: canonicalUrl },
+      ],
+    });
   } else {
-    // Homepage / about / contact: add AEO FAQPage schema
+    // Homepage: add AEO FAQPage schema
     const faqs = buildFaqEntries(s);
     jsonLdBlocks.push({
       '@context': 'https://schema.org',

@@ -161,7 +161,9 @@ export default function App() {
       );
       if (matched) {
         setSelectedProduct(matched);
-        document.title = `${matched.name} — ₹${matched.price} | ${settings.shopName || 'Satish Pustak Bhandar'}`;
+        document.title =
+          matched.seoTitle ||
+          `${matched.name} — ₹${matched.price} | ${settings.shopName || 'Satish Pustak Bhandar'}`;
         trackGaEvent('view_item', {
           currency: 'INR',
           value: matched.price,
@@ -175,6 +177,10 @@ export default function App() {
       if (cat) {
         document.title = `${cat.name} — ${settings.shopName || 'Satish Pustak Bhandar'}`;
       }
+    } else if (path === '/about') {
+      document.title = `About ${settings.shopName || 'Satish Pustak Bhandar'} — Dalmianagar`;
+    } else if (path === '/contact') {
+      document.title = `Contact & Visit ${settings.shopName || 'Satish Pustak Bhandar'} — Ekta Chowk, Dalmianagar`;
     } else if (path === '/') {
       document.title = `${settings.shopName || 'Satish Pustak Bhandar'} — Stationery, Books & Gift Emporium`;
     }
@@ -385,6 +391,10 @@ export default function App() {
               }
             }}
             onAddToCart={handleAddToCart}
+            onProductUpdated={(updated) => {
+              setSelectedProduct(updated);
+              setProducts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+            }}
           />
         )}
 

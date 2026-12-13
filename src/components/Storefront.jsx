@@ -769,6 +769,28 @@ export default function Storefront({
               <button onClick={onOpenBooklist} className="hover:text-[#D96B27]">
                 Upload School Booklist
               </button>
+              <a
+                href="/about"
+                onClick={(e) => {
+                  e.preventDefault();
+                  window.history.pushState({}, '', '/about');
+                  document.getElementById('contact')?.scrollIntoView({ behavior: 'smooth' });
+                }}
+                className="hover:text-[#D96B27]"
+              >
+                About Our Store
+              </a>
+              <a
+                href="/contact"
+                onClick={(e) => {
+                  e.preventDefault();
+                  window.history.pushState({}, '', '/contact');
+                  document.getElementById('contact')?.scrollIntoView({ behavior: 'smooth' });
+                }}
+                className="hover:text-[#D96B27]"
+              >
+                Visit &amp; Contact Us
+              </a>
             </div>
           </div>
         </div>

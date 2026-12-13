@@ -341,6 +341,8 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
       featured: false,
       badge: '',
       description: '',
+      seoTitle: '',
+      seoDescription: '',
       highlights: '',
       active: true,
     });
@@ -2857,6 +2859,39 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
                     placeholder="100 GSM paper&#10;Free gift wrapping"
                     className="w-full rounded-xl border border-[#E2D9CB] px-3.5 py-2 text-sm"
                   />
+                </div>
+
+                <div className="sm:col-span-2 rounded-xl border border-[#EFE8DC] bg-[#FAF7F2] p-3.5 space-y-2.5">
+                  <div className="text-xs font-bold uppercase tracking-wider text-[#1E3A5F]">
+                    Google Search (SERP) Snippet Overrides (Optional)
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[#374151]">
+                      SEO Title (50–60 chars recommended • {(productForm.seoTitle || '').length}/60)
+                    </label>
+                    <input
+                      type="text"
+                      value={productForm.seoTitle || ''}
+                      onChange={(e) => setProductForm({ ...productForm, seoTitle: e.target.value })}
+                      placeholder={`${productForm.name || 'Product Name'} — Buy Online at Satish Pustak Bhandar`}
+                      className="w-full rounded-xl border border-[#E2D9CB] bg-white px-3.5 py-2 text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[#374151]">
+                      SEO Meta Description (140–155 chars recommended •{' '}
+                      {(productForm.seoDescription || '').length}/155)
+                    </label>
+                    <textarea
+                      rows={2}
+                      value={productForm.seoDescription || ''}
+                      onChange={(e) =>
+                        setProductForm({ ...productForm, seoDescription: e.target.value })
+                      }
+                      placeholder="Short keyword-rich summary shown under your product link in Google Search..."
+                      className="w-full rounded-xl border border-[#E2D9CB] bg-white px-3.5 py-2 text-xs"
+                    />
+                  </div>
                 </div>
 
                 <label className="flex items-center gap-2 text-xs font-semibold text-[#374151]">

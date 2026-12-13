@@ -1,11 +1,46 @@
 import React, { useState } from 'react';
-import { X, ShoppingBag, MessageCircle, Check, Minus, Plus, PackageCheck } from 'lucide-react';
-import { formatINR, buildWhatsAppProductUrl } from '../utils/api';
+import { X, ShoppingBag, MessageCircle, Check, Minus, Plus, PackageCheck, Star } from 'lucide-react';
+import { apiFetch, formatINR, buildWhatsAppProductUrl } from '../utils/api';
 
-export default function ProductModal({ product, categoryName, settings, onClose, onAddToCart }) {
+export default function ProductModal({
+  product,
+  categoryName,
+  settings,
+  onClose,
+  onAddToCart,
+  onProductUpdated,
+}) {
   const [qty, setQty] = useState(1);
+  const [reviewForm, setReviewForm] = useState({ authorName: '', rating: 5, comment: '' });
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const [reviewMsg, setReviewMsg] = useState('');
 
   if (!product) return null;
+
+  const reviews = Array.isArray(product.reviews) ? product.reviews : [];
+  const avgRating =
+    reviews.length > 0
+      ? (reviews.reduce((s, r) => s + (Number(r.rating) || 5), 0) / reviews.length).toFixed(1)
+      : null;
+
+  const handleSubmitReview = async (e) => {
+    e.preventDefault();
+    setReviewMsg('');
+    setSubmittingReview(true);
+    try {
+      const res = await apiFetch(`/api/products/${product.id}/reviews`, {
+        method: 'POST',
+        body: JSON.stringify(reviewForm),
+      });
+      setReviewForm({ authorName: '', rating: 5, comment: '' });
+      setReviewMsg('Thank you! Your review has been published.');
+      if (res?.product) onProductUpdated?.(res.product);
+    } catch (err) {
+      setReviewMsg(err.message || 'Could not submit review.');
+    } finally {
+      setSubmittingReview(false);
+    }
+  };
 
   const discount =
     product.mrp > product.price
@@ -63,6 +98,16 @@ export default function ProductModal({ product, categoryName, settings, onClose,
               {product.name}
             </h2>
 
+            {avgRating && (
+              <div className="mt-1.5 flex items-center gap-1.5 text-xs font-semibold text-amber-600">
+                <Star className="h-4 w-4 fill-amber-400 text-amber-500" />
+                <span>{avgRating}</span>
+                <span className="text-[#6B7280] font-normal">
+                  ({reviews.length} {reviews.length === 1 ? 'review' : 'reviews'})
+                </span>
+              </div>
+            )}
+
             <div className="mt-3 flex items-baseline gap-2.5">
               <span className="text-2xl font-bold text-[#1F242D]">{formatINR(product.price)}</span>
               {product.mrp > product.price && (
@@ -100,6 +145,76 @@ export default function ProductModal({ product, categoryName, settings, onClose,
                 ))}
               </ul>
             )}
+
+            {/* Customer Reviews & Star Rating */}
+            <div className="mt-5 border-t border-[#EFE8DC] pt-4">
+              <div className="text-xs font-bold uppercase tracking-wider text-[#1E3A5F]">
+                Customer Reviews ({reviews.length})
+              </div>
+              {reviews.length > 0 && (
+                <div className="mt-2 max-h-32 space-y-2 overflow-y-auto pr-1">
+                  {reviews.slice(0, 5).map((r) => (
+                    <div
+                      key={r.id}
+                      className="rounded-xl border border-[#EFE8DC] bg-[#FAF7F2] px-3 py-2 text-xs"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="font-bold text-[#1E3A5F]">{r.authorName}</span>
+                        <span className="font-semibold text-amber-600">{'★'.repeat(r.rating)}</span>
+                      </div>
+                      <p className="mt-0.5 text-[#4B5563]">{r.comment}</p>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <form onSubmit={handleSubmitReview} className="mt-3 space-y-2">
+                <div className="flex gap-2">
+                  <input
+                    required
+                    type="text"
+                    value={reviewForm.authorName}
+                    onChange={(e) => setReviewForm({ ...reviewForm, authorName: e.target.value })}
+                    placeholder="Your Name"
+                    className="flex-1 rounded-xl border border-[#E2D9CB] px-3 py-1.5 text-xs focus:border-[#1E3A5F] focus:outline-none"
+                  />
+                  <select
+                    value={reviewForm.rating}
+                    onChange={(e) =>
+                      setReviewForm({ ...reviewForm, rating: Number(e.target.value) })
+                    }
+                    aria-label="Rating"
+                    className="rounded-xl border border-[#E2D9CB] bg-[#FAF7F2] px-2.5 py-1.5 text-xs font-semibold text-amber-700"
+                  >
+                    {[5, 4, 3, 2, 1].map((n) => (
+                      <option key={n} value={n}>
+                        {n} ★
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    required
+                    type="text"
+                    value={reviewForm.comment}
+                    onChange={(e) => setReviewForm({ ...reviewForm, comment: e.target.value })}
+                    placeholder="Write a quick review..."
+                    className="flex-1 rounded-xl border border-[#E2D9CB] px-3 py-1.5 text-xs focus:border-[#1E3A5F] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={submittingReview}
+                    className="rounded-full bg-[#1E3A5F] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#162C49] disabled:opacity-50"
+                  >
+                    {submittingReview ? '...' : 'Post'}
+                  </button>
+                </div>
+                {reviewMsg && (
+                  <p className="text-[11px] font-semibold text-emerald-700">{reviewMsg}</p>
+                )}
+              </form>
+            </div>
           </div>
 
           <div className="mt-6 space-y-3 border-t border-[#EFE8DC] pt-4">
