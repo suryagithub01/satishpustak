@@ -88,9 +88,9 @@ export default function Storefront({
   );
 
   const { embedUrl: mapEmbedUrl, directionsUrl: mapDirectionsUrl } = useMemo(() => {
-    const fallbackQuery =
-      [settings.shopName, settings.address].filter(Boolean).join(', ') ||
-      'Satish Pustak Bhandar, Ekta chowk, Dalmianagar';
+    const addr = (settings.address || 'Ekta chowk, Dalmianagar').trim();
+    const fullAddr = /bihar|821305/i.test(addr) ? addr : `${addr}, Dehri, Bihar 821305`;
+    const fallbackQuery = [settings.shopName, fullAddr].filter(Boolean).join(', ');
     const customEmbed = (settings.mapEmbedUrl || '').trim();
     const rawMapsUrl = (settings.googleMapsUrl || '').trim();
     const isPlaceholderUrl =
@@ -99,8 +99,8 @@ export default function Storefront({
       settings.address !== 'Main Market Road, Near Gandhi Chowk, City Center';
     const mapsUrl = isPlaceholderUrl ? '' : rawMapsUrl;
 
-    let lat = 24.9095;
-    let lng = 84.187;
+    let lat = 24.9272;
+    let lng = 84.1883;
     if (mapsUrl) {
       const coordMatch = mapsUrl.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
       if (coordMatch) {
@@ -108,7 +108,7 @@ export default function Storefront({
         lng = Number(coordMatch[2]);
       }
     }
-    const delta = 0.012;
+    const delta = 0.008;
     const osmEmbedUrl = `https://www.openstreetmap.org/export/embed.html?bbox=${(
       lng - delta
     ).toFixed(4)}%2C${(lat - delta).toFixed(4)}%2C${(lng + delta).toFixed(4)}%2C${(
