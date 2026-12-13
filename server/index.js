@@ -1378,7 +1378,7 @@ app.get('/api/admin/suppliers', requireAdmin, (req, res) => {
 });
 
 app.post('/api/admin/suppliers', requireAdmin, async (req, res) => {
-  const { name, company, whatsapp, email, city, notes } = req.body || {};
+  const { name, company, whatsapp, email, city, gstin, category, notes } = req.body || {};
   if (!name?.trim() || !whatsapp?.trim()) {
     return res.status(400).json({ error: 'Supplier name and WhatsApp number are required.' });
   }
@@ -1390,12 +1390,35 @@ app.post('/api/admin/suppliers', requireAdmin, async (req, res) => {
     whatsapp: whatsapp.trim(),
     email: (email || '').trim(),
     city: (city || '').trim(),
+    gstin: (gstin || '').trim(),
+    category: (category || '').trim(),
     notes: (notes || '').trim(),
     createdAt: new Date().toISOString(),
   };
   db.suppliers = [supplier, ...(db.suppliers || [])];
   await saveDB(db);
   res.status(201).json({ supplier });
+});
+
+app.put('/api/admin/suppliers/:id', requireAdmin, async (req, res) => {
+  const { name, company, whatsapp, email, city, gstin, category, notes } = req.body || {};
+  if (!name?.trim() || !whatsapp?.trim()) {
+    return res.status(400).json({ error: 'Supplier name and WhatsApp number are required.' });
+  }
+  const db = req.db;
+  const supplier = (db.suppliers || []).find((s) => s.id === req.params.id);
+  if (!supplier) return res.status(404).json({ error: 'Supplier not found.' });
+  supplier.name = name.trim();
+  supplier.company = (company || '').trim();
+  supplier.whatsapp = whatsapp.trim();
+  supplier.email = (email || '').trim();
+  supplier.city = (city || '').trim();
+  supplier.gstin = (gstin || '').trim();
+  supplier.category = (category || '').trim();
+  supplier.notes = (notes || '').trim();
+  supplier.updatedAt = new Date().toISOString();
+  await saveDB(db);
+  res.json({ supplier });
 });
 
 app.delete('/api/admin/suppliers/:id', requireAdmin, async (req, res) => {
@@ -1407,6 +1430,17 @@ app.delete('/api/admin/suppliers/:id', requireAdmin, async (req, res) => {
 
 app.get('/api/admin/purchase-orders', requireAdmin, (req, res) => {
   res.json({ purchaseOrders: req.db.purchaseOrders || [] });
+});
+
+app.delete('/api/admin/purchase-orders/:id', requireAdmin, async (req, res) => {
+  const db = req.db;
+  const before = (db.purchaseOrders || []).length;
+  db.purchaseOrders = (db.purchaseOrders || []).filter((p) => p.id !== req.params.id);
+  if (db.purchaseOrders.length === before) {
+    return res.status(404).json({ error: 'Purchase Order not found.' });
+  }
+  await saveDB(db);
+  res.json({ ok: true });
 });
 
 app.post('/api/admin/purchase-orders', requireAdmin, async (req, res) => {
