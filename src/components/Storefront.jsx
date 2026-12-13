@@ -99,24 +99,28 @@ export default function Storefront({
       settings.address !== 'Main Market Road, Near Gandhi Chowk, City Center';
     const mapsUrl = isPlaceholderUrl ? '' : rawMapsUrl;
 
-    let lat = 24.9272;
-    let lng = 84.1883;
+    let embedQuery = fullAddr;
     if (mapsUrl) {
       const coordMatch = mapsUrl.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
       if (coordMatch) {
-        lat = Number(coordMatch[1]);
-        lng = Number(coordMatch[2]);
+        embedQuery = `${coordMatch[1]},${coordMatch[2]}`;
+      } else {
+        try {
+          const parsed = new URL(mapsUrl);
+          const q = parsed.searchParams.get('q') || parsed.searchParams.get('query');
+          if (q) embedQuery = q;
+        } catch {
+          // Use fullAddr if URL is malformed
+        }
       }
     }
-    const delta = 0.008;
-    const osmEmbedUrl = `https://www.openstreetmap.org/export/embed.html?bbox=${(
-      lng - delta
-    ).toFixed(4)}%2C${(lat - delta).toFixed(4)}%2C${(lng + delta).toFixed(4)}%2C${(
-      lat + delta
-    ).toFixed(4)}&layer=mapnik&marker=${lat.toFixed(4)}%2C${lng.toFixed(4)}`;
+
+    const googleEmbedUrl = `https://maps.google.com/maps?q=${encodeURIComponent(
+      embedQuery
+    )}&t=&z=16&ie=UTF8&iwloc=&output=embed`;
 
     return {
-      embedUrl: customEmbed || osmEmbedUrl,
+      embedUrl: customEmbed || googleEmbedUrl,
       directionsUrl:
         mapsUrl ||
         `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(fallbackQuery)}`,
