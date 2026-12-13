@@ -2396,6 +2396,78 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
               </div>
             </div>
 
+            {/* Section 3B: SEO, Google Analytics (GA4) & Search Console (GSC) */}
+            <div className="rounded-2xl border border-[#EAE2D6] bg-white p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#EFE8DC] pb-3">
+                <div>
+                  <h2 className="font-display text-lg font-bold text-[#1E3A5F]">
+                    SEO, Google Analytics (GA4) &amp; Search Console (GSC)
+                  </h2>
+                  <p className="text-xs text-[#6B7280]">
+                    Connect GA4 &amp; Google Search Console. Your sitemap, robots.txt, JSON-LD
+                    schema, and llms.txt are generated automatically.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2 text-xs font-semibold">
+                  <a
+                    href="/sitemap.xml"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="rounded-full border border-[#E2D9CB] bg-[#FAF7F2] px-3 py-1 text-[#1E3A5F] hover:border-[#1E3A5F]"
+                  >
+                    /sitemap.xml
+                  </a>
+                  <a
+                    href="/robots.txt"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="rounded-full border border-[#E2D9CB] bg-[#FAF7F2] px-3 py-1 text-[#1E3A5F] hover:border-[#1E3A5F]"
+                  >
+                    /robots.txt
+                  </a>
+                  <a
+                    href="/llms.txt"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="rounded-full border border-[#E2D9CB] bg-[#FAF7F2] px-3 py-1 text-[#1E3A5F] hover:border-[#1E3A5F]"
+                  >
+                    /llms.txt
+                  </a>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#374151]">
+                    Google Analytics 4 Measurement ID (GA4)
+                  </label>
+                  <input
+                    type="text"
+                    value={settings.ga4MeasurementId || ''}
+                    onChange={(e) =>
+                      setSettings({ ...settings, ga4MeasurementId: e.target.value })
+                    }
+                    placeholder="G-XXXXXXXXXX"
+                    className="w-full rounded-xl border border-[#E2D9CB] px-3.5 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-[#374151]">
+                    Google Search Console Verification Code (HTML Tag content)
+                  </label>
+                  <input
+                    type="text"
+                    value={settings.gscVerificationCode || ''}
+                    onChange={(e) =>
+                      setSettings({ ...settings, gscVerificationCode: e.target.value })
+                    }
+                    placeholder="Paste content=... value from GSC"
+                    className="w-full rounded-xl border border-[#E2D9CB] px-3.5 py-2 text-sm"
+                  />
+                </div>
+              </div>
+            </div>
+
             {/* Section 4: Order Confirmation Email (SMTP) */}
             <div className="rounded-2xl border border-[#EAE2D6] bg-white p-5 sm:p-6 space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#EFE8DC] pb-3">

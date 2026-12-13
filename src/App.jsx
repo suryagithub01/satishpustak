@@ -2,7 +2,7 @@ import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { CheckCircle2, Loader2 } from 'lucide-react';
 import Navbar from './components/Navbar';
 import Storefront from './components/Storefront';
-import { apiFetch } from './utils/api';
+import { apiFetch, getProductSlug, slugify, trackGaEvent } from './utils/api';
 
 const ProductModal = lazy(() => import('./components/ProductModal'));
 const CartDrawer = lazy(() => import('./components/CartDrawer'));
@@ -24,7 +24,9 @@ function resolveRoute() {
     path === '/account' ||
     path === '/cart' ||
     path === '/about' ||
-    path === '/contact'
+    path === '/contact' ||
+    path.startsWith('/category/') ||
+    path.startsWith('/product/')
   ) {
     return 'store';
   }
@@ -114,6 +116,11 @@ export default function App() {
     localStorage.setItem('spb_cart', JSON.stringify(cart));
   }, [cart]);
 
+  const [selectedCategorySlug, setSelectedCategorySlug] = useState(() => {
+    const p = window.location.pathname;
+    return p.startsWith('/category/') ? decodeURIComponent(p.slice('/category/'.length)).replace(/\/+$/, '') : '';
+  });
+
   useEffect(() => {
     const applyDeepLink = () => {
       const nextView = resolveRoute();
@@ -122,7 +129,15 @@ export default function App() {
       if (path === '/login') setAuthOpen(true);
       else if (path === '/account') setAccountOpen(true);
       else if (path === '/cart') setCartOpen(true);
-      else if (path === '/contact' || path === '/about') {
+      else if (path.startsWith('/category/')) {
+        const slug = decodeURIComponent(path.slice('/category/'.length)).replace(/\/+$/, '');
+        setSelectedCategorySlug(slug);
+        setTimeout(() => {
+          document.getElementById('catalog')?.scrollIntoView({ behavior: 'smooth' });
+        }, 150);
+      } else if (path === '/') {
+        setSelectedCategorySlug('');
+      } else if (path === '/contact' || path === '/about') {
         setTimeout(() => {
           document.getElementById('contact')?.scrollIntoView({ behavior: 'smooth' });
         }, 150);
@@ -136,6 +151,34 @@ export default function App() {
       window.removeEventListener('hashchange', applyDeepLink);
     };
   }, []);
+
+  useEffect(() => {
+    const path = window.location.pathname.replace(/\/+$/, '') || '/';
+    if (path.startsWith('/product/') && products.length > 0) {
+      const slug = decodeURIComponent(path.slice('/product/'.length)).replace(/\/+$/, '');
+      const matched = products.find(
+        (p) => getProductSlug(p) === slug || p.id === slug || slugify(p.name) === slug
+      );
+      if (matched) {
+        setSelectedProduct(matched);
+        document.title = `${matched.name} — ₹${matched.price} | ${settings.shopName || 'Satish Pustak Bhandar'}`;
+        trackGaEvent('view_item', {
+          currency: 'INR',
+          value: matched.price,
+          items: [{ item_id: matched.id, item_name: matched.name, price: matched.price }],
+        });
+      }
+    } else if (path.startsWith('/category/') && categories.length > 0) {
+      const cat = categories.find(
+        (c) => (c.slug || slugify(c.name)) === selectedCategorySlug || c.id === selectedCategorySlug
+      );
+      if (cat) {
+        document.title = `${cat.name} — ${settings.shopName || 'Satish Pustak Bhandar'}`;
+      }
+    } else if (path === '/') {
+      document.title = `${settings.shopName || 'Satish Pustak Bhandar'} — Stationery, Books & Gift Emporium`;
+    }
+  }, [products, categories, selectedCategorySlug, settings.shopName]);
 
   const showToast = (msg) => {
     setToast(msg);
@@ -170,6 +213,11 @@ export default function App() {
       ];
     });
     showToast(`Added "${product.name}" to bag`);
+    trackGaEvent('add_to_cart', {
+      currency: 'INR',
+      value: product.price * qty,
+      items: [{ item_id: product.id, item_name: product.name, price: product.price, quantity: qty }],
+    });
   };
 
   const handleUpdateQty = (productId, newQty) => {
@@ -189,6 +237,20 @@ export default function App() {
   const handleOrderPlaced = (data) => {
     setCart([]);
     loadStore();
+    if (data?.order) {
+      trackGaEvent('purchase', {
+        transaction_id: data.order.orderNumber,
+        currency: 'INR',
+        value: data.order.total,
+        shipping: data.order.deliveryCharge || 0,
+        items: (data.order.items || []).map((i) => ({
+          item_id: i.productId,
+          item_name: i.name,
+          price: i.price,
+          quantity: i.quantity,
+        })),
+      });
+    }
     if (data?.token) {
       localStorage.setItem('spb_user_token', data.token);
     }
@@ -287,8 +349,19 @@ export default function App() {
           products={products}
           searchQuery={searchQuery}
           setSearchQuery={setSearchQuery}
+          selectedCategorySlug={selectedCategorySlug}
+          onSelectCategorySlug={(slug) => {
+            setSelectedCategorySlug(slug);
+            const nextUrl = slug ? `/category/${encodeURIComponent(slug)}` : '/';
+            window.history.pushState({}, '', nextUrl);
+          }}
           onAddToCart={handleAddToCart}
-          onSelectProduct={setSelectedProduct}
+          onSelectProduct={(p) => {
+            setSelectedProduct(p);
+            if (p) {
+              window.history.pushState({}, '', `/product/${encodeURIComponent(getProductSlug(p))}`);
+            }
+          }}
           onOpenTracker={() => setTrackerOpen(true)}
           onOpenBooklist={() => setBooklistOpen(true)}
           wishlist={user?.wishlist || []}
@@ -302,7 +375,15 @@ export default function App() {
             product={selectedProduct}
             categoryName={categoryNameMap[selectedProduct.categoryId] || ''}
             settings={settings}
-            onClose={() => setSelectedProduct(null)}
+            onClose={() => {
+              setSelectedProduct(null);
+              if (window.location.pathname.startsWith('/product/')) {
+                const restoreUrl = selectedCategorySlug
+                  ? `/category/${encodeURIComponent(selectedCategorySlug)}`
+                  : '/';
+                window.history.pushState({}, '', restoreUrl);
+              }
+            }}
             onAddToCart={handleAddToCart}
           />
         )}
@@ -318,6 +399,16 @@ export default function App() {
             onCheckout={() => {
               setCartOpen(false);
               setCheckoutOpen(true);
+              trackGaEvent('begin_checkout', {
+                currency: 'INR',
+                value: cart.reduce((s, i) => s + i.price * i.quantity, 0),
+                items: cart.map((i) => ({
+                  item_id: i.productId,
+                  item_name: i.name,
+                  price: i.price,
+                  quantity: i.quantity,
+                })),
+              });
             }}
           />
         )}

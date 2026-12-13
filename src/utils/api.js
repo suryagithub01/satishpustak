@@ -116,6 +116,28 @@ export function buildWhatsAppSupplierPoUrl(po, settings = {}) {
   return buildWhatsAppChatUrl(po.supplierWhatsapp, msg);
 }
 
+export function slugify(str) {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '');
+}
+
+export function getProductSlug(product) {
+  if (!product) return '';
+  return `${slugify(product.name || 'item')}-${product.id}`;
+}
+
+export function trackGaEvent(eventName, params = {}) {
+  try {
+    if (typeof window !== 'undefined' && typeof window.gtag === 'function') {
+      window.gtag('event', eventName, params);
+    }
+  } catch {
+    // ignore analytics errors
+  }
+}
+
 export async function apiFetch(url, options = {}) {
   const headers = { ...(options.headers || {}) };
   if (!(options.body instanceof FormData)) {

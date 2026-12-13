@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ShoppingBag,
   MessageCircle,
@@ -22,7 +22,7 @@ import {
   Upload,
   Heart,
 } from 'lucide-react';
-import { formatINR, buildWhatsAppChatUrl, buildWhatsAppProductUrl } from '../utils/api';
+import { formatINR, buildWhatsAppChatUrl, buildWhatsAppProductUrl, getProductSlug, slugify } from '../utils/api';
 
 const ICON_MAP = {
   BookOpen,
@@ -40,6 +40,8 @@ export default function Storefront({
   products,
   searchQuery,
   setSearchQuery,
+  selectedCategorySlug = '',
+  onSelectCategorySlug,
   onAddToCart,
   onSelectProduct,
   onOpenTracker,
@@ -49,6 +51,17 @@ export default function Storefront({
 }) {
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [sortBy, setSortBy] = useState('featured');
+
+  useEffect(() => {
+    if (!selectedCategorySlug) {
+      setSelectedCategory('all');
+      return;
+    }
+    const matched = categories.find(
+      (c) => (c.slug || slugify(c.name)) === selectedCategorySlug || c.id === selectedCategorySlug
+    );
+    if (matched) setSelectedCategory(matched.id);
+  }, [selectedCategorySlug, categories]);
 
   const categoryNameMap = useMemo(() => {
     const map = {};
@@ -246,10 +259,16 @@ export default function Storefront({
             const Icon = ICON_MAP[cat.icon] || Tag;
             const count = products.filter((p) => p.categoryId === cat.id).length;
             const active = selectedCategory === cat.id;
+            const catSlug = cat.slug || slugify(cat.name);
             return (
-              <button
+              <a
                 key={cat.id}
-                onClick={() => setSelectedCategory(cat.id)}
+                href={`/category/${encodeURIComponent(catSlug)}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  setSelectedCategory(cat.id);
+                  onSelectCategorySlug?.(catSlug);
+                }}
                 className={`snap-start shrink-0 w-32 sm:w-auto flex flex-col items-center justify-center rounded-2xl border p-3 sm:p-4 text-center transition ${
                   active
                     ? 'border-[#1E3A5F] bg-[#1E3A5F] text-white shadow-sm'
@@ -267,7 +286,7 @@ export default function Storefront({
                 >
                   {count} items
                 </span>
-              </button>
+              </a>
             );
           })}
         </div>
@@ -411,11 +430,17 @@ export default function Storefront({
                       <div className="truncate text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-[#9A9185]">
                         {categoryNameMap[product.categoryId] || 'Stationery'}
                       </div>
-                      <h3
-                        onClick={() => onSelectProduct(product)}
-                        className="mt-1 line-clamp-2 cursor-pointer text-xs sm:text-sm font-bold leading-snug text-[#1F242D] group-hover:text-[#1E3A5F]"
-                      >
-                        {product.name}
+                      <h3 className="mt-1 line-clamp-2 text-xs sm:text-sm font-bold leading-snug text-[#1F242D] group-hover:text-[#1E3A5F]">
+                        <a
+                          href={`/product/${encodeURIComponent(getProductSlug(product))}`}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            onSelectProduct(product);
+                          }}
+                          className="hover:underline"
+                        >
+                          {product.name}
+                        </a>
                       </h3>
 
                       <div className="mt-1.5 sm:mt-2.5 flex flex-wrap items-baseline gap-1.5 sm:gap-2">
@@ -499,6 +524,54 @@ export default function Storefront({
                 Send on WhatsApp
               </a>
             </div>
+          </div>
+        </div>
+      </section>
+
+      {/* AEO / FAQ SECTION FOR SEARCH & AI ANSWER ENGINES */}
+      <section id="faq" className="mx-auto max-w-7xl px-4 pb-12 sm:px-6 lg:px-8">
+        <div className="rounded-3xl border border-[#EAE2D6] bg-white p-6 sm:p-10 shadow-xs">
+          <p className="text-xs font-bold uppercase tracking-widest text-[#D96B27]">
+            Quick Answers
+          </p>
+          <h2 className="mt-1 font-display text-2xl font-bold text-[#1E3A5F] sm:text-3xl">
+            Frequently Asked Questions
+          </h2>
+          <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2">
+            {[
+              {
+                q: `Does ${settings.shopName || 'Satish Pustak Bhandar'} deliver in Dalmianagar & Dehri-on-Sone?`,
+                a: `Yes! We offer fast local delivery across Dalmianagar and Dehri-on-Sone. Orders of ${formatINR(
+                  settings.freeDeliveryAbove ?? 499
+                )} or more get FREE delivery (${formatINR(
+                  settings.deliveryCharge ?? 40
+                )} below that).`,
+              },
+              {
+                q: 'Can I order online and pick up from the shop?',
+                a: `Yes. Choose "Store Pickup (FREE)" at checkout to pick up your packed bag in ~15 minutes from ${
+                  settings.address || 'Ekta chowk, Dalmianagar'
+                } with zero delivery charge.`,
+              },
+              {
+                q: 'How do I order a school booklist or bulk stationery?',
+                a: `Click "Upload Booklist Photo" above to send a picture of your booklist, or message us directly on WhatsApp (${
+                  settings.phone || '+91 8709541447'
+                }) for an instant quote.`,
+              },
+              {
+                q: 'Which payment methods are accepted?',
+                a: 'You can pay online via Razorpay (UPI, Cards, NetBanking), scan our UPI QR code (GPay, PhonePe, Paytm), or pay Cash on Delivery.',
+              },
+            ].map((item, idx) => (
+              <div
+                key={idx}
+                className="rounded-2xl border border-[#EFE8DC] bg-[#FAF7F2] p-4 sm:p-5"
+              >
+                <h3 className="text-sm font-bold text-[#1E3A5F]">{item.q}</h3>
+                <p className="mt-1.5 text-xs leading-relaxed text-[#4B5563]">{item.a}</p>
+              </div>
+            ))}
           </div>
         </div>
       </section>

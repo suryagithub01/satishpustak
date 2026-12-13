@@ -50,7 +50,7 @@ app.use((_req, res, next) => {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self' 'unsafe-inline' https://checkout.razorpay.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.public.blob.vercel-storage.com https://*.openstreetmap.org; frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://www.openstreetmap.org https://maps.google.com https://www.google.com; connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com https://checkout.razorpay.com;"
+    "default-src 'self'; script-src 'self' 'unsafe-inline' https://checkout.razorpay.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.public.blob.vercel-storage.com https://*.openstreetmap.org https://www.google-analytics.com https://www.googletagmanager.com; frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://www.openstreetmap.org https://maps.google.com https://www.google.com; connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com https://checkout.razorpay.com https://www.google-analytics.com https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com;"
   );
   next();
 });
@@ -1651,6 +1651,8 @@ app.put('/api/admin/settings', requireAdmin, async (req, res) => {
     'smtpUser',
     'smtpPass',
     'smtpFrom',
+    'ga4MeasurementId',
+    'gscVerificationCode',
   ];
   for (const f of fields) {
     if (body[f] !== undefined) db.settings[f] = String(body[f]).trim();
@@ -1672,6 +1674,411 @@ app.put('/api/admin/settings', requireAdmin, async (req, res) => {
   }
   await saveDB(db);
   res.json({ settings: db.settings });
+});
+
+// ==========================================
+// SEO, AEO, GEO, AIO, SITEMAP, ROBOTS & LLMS.TXT
+// ==========================================
+
+function slugify(str) {
+  return String(str || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '');
+}
+
+function getProductSlug(product) {
+  const base = slugify(product?.name || 'item');
+  return `${base}-${product.id}`;
+}
+
+function getBaseUrl(req) {
+  const host = req.headers['x-forwarded-host'] || req.headers.host || 'satish-pustak1.vercel.app';
+  const proto = req.headers['x-forwarded-proto'] || (host.includes('localhost') ? 'http' : 'https');
+  return `${proto}://${host}`;
+}
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function escapeXml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function buildFaqEntries(settings) {
+  const shop = settings?.shopName || 'Satish Pustak Bhandar';
+  const addr = settings?.address || 'Ekta chowk, Dalmianagar, Dehri, Bihar 821305';
+  const freeAbove = settings?.freeDeliveryAbove ?? 499;
+  const charge = settings?.deliveryCharge ?? 40;
+  return [
+    {
+      q: `Does ${shop} deliver in Dalmianagar and Dehri-on-Sone?`,
+      a: `Yes, ${shop} offers fast local delivery across Dalmianagar and Dehri-on-Sone. Orders of ₹${freeAbove} or above qualify for free delivery; orders below ₹${freeAbove} have a ₹${charge} delivery fee.`,
+    },
+    {
+      q: `Can I order online and pick up from ${shop} at Ekta Chowk?`,
+      a: `Yes! Select "Store Pickup (FREE)" at checkout to pick up your packed order at ${addr} in about 15 minutes with zero delivery charge.`,
+    },
+    {
+      q: `How do I order a school booklist or bulk stationery?`,
+      a: `You can upload a photo of your school booklist directly on our website using "Upload Booklist Photo" or send it to our WhatsApp (${settings?.phone || '+91 8709541447'}) for an instant quote.`,
+    },
+    {
+      q: `What payment methods are accepted at ${shop}?`,
+      a: `We accept Online Payments via Razorpay (UPI, Credit/Debit Cards, NetBanking), Scan UPI QR (GPay, PhonePe, Paytm), and Cash on Delivery.`,
+    },
+  ];
+}
+
+app.get('/robots.txt', (req, res) => {
+  const baseUrl = getBaseUrl(req);
+  res.type('text/plain; charset=utf-8');
+  res.send(
+    [
+      'User-agent: *',
+      'Allow: /',
+      'Disallow: /admin',
+      'Disallow: /api/admin',
+      '',
+      'User-agent: Googlebot',
+      'Allow: /',
+      '',
+      'User-agent: OAI-SearchBot',
+      'Allow: /',
+      '',
+      'User-agent: ChatGPT-User',
+      'Allow: /',
+      '',
+      'User-agent: PerplexityBot',
+      'Allow: /',
+      '',
+      'User-agent: ClaudeBot',
+      'Allow: /',
+      '',
+      `Sitemap: ${baseUrl}/sitemap.xml`,
+    ].join('\n')
+  );
+});
+
+app.get('/sitemap.xml', async (req, res) => {
+  const db = await loadDB();
+  const baseUrl = getBaseUrl(req);
+  const now = new Date().toISOString().slice(0, 10);
+  const activeProducts = (db.products || []).filter((p) => p.active !== false);
+  const categories = db.categories || [];
+
+  const urls = [
+    { loc: `${baseUrl}/`, changefreq: 'daily', priority: '1.0' },
+    { loc: `${baseUrl}/about`, changefreq: 'monthly', priority: '0.6' },
+    { loc: `${baseUrl}/contact`, changefreq: 'monthly', priority: '0.7' },
+    ...categories.map((c) => ({
+      loc: `${baseUrl}/category/${encodeURIComponent(c.slug || slugify(c.name))}`,
+      changefreq: 'weekly',
+      priority: '0.8',
+    })),
+    ...activeProducts.map((p) => ({
+      loc: `${baseUrl}/product/${encodeURIComponent(getProductSlug(p))}`,
+      changefreq: 'weekly',
+      priority: '0.9',
+      image: p.image?.startsWith('http') ? p.image : p.image ? `${baseUrl}${p.image}` : '',
+      title: p.name,
+    })),
+  ];
+
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
+${urls
+  .map(
+    (u) => `  <url>
+    <loc>${escapeXml(u.loc)}</loc>
+    <lastmod>${now}</lastmod>
+    <changefreq>${u.changefreq}</changefreq>
+    <priority>${u.priority}</priority>${
+      u.image
+        ? `\n    <image:image>\n      <image:loc>${escapeXml(u.image)}</image:loc>\n      <image:title>${escapeXml(
+            u.title || ''
+          )}</image:title>\n    </image:image>`
+        : ''
+    }
+  </url>`
+  )
+  .join('\n')}
+</urlset>`;
+
+  res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+  res.send(xml);
+});
+
+app.get('/llms.txt', async (req, res) => {
+  const db = await loadDB();
+  const baseUrl = getBaseUrl(req);
+  const s = db.settings || {};
+  const shopName = s.shopName || 'Satish Pustak Bhandar';
+  const categories = db.categories || [];
+  const products = (db.products || []).filter((p) => p.active !== false);
+  const catMap = Object.fromEntries(categories.map((c) => [c.id, c.name]));
+  const faqs = buildFaqEntries(s);
+
+  const lines = [
+    `# ${shopName}`,
+    '',
+    `> ${s.tagline || 'Books, Fine Stationery & Thoughtful Gifts'} — Local stationery, school books, exam guides, art supplies, and gift emporium in Dalmianagar, Dehri-on-Sone, Rohtas, Bihar (821305), India.`,
+    '',
+    '## Store Information',
+    `- Website: ${baseUrl}/`,
+    `- Address: ${s.address || 'Ekta chowk, Dalmianagar'}, Dehri, Bihar 821305, India`,
+    `- Phone / WhatsApp: ${s.phone || '+91 8709541447'}`,
+    `- Email: ${s.email || 'orders@satishpustakbhandar.in'}`,
+    `- Opening Hours: ${s.openingHours || 'Mon–Sat: 9:30 AM – 8:30 PM'}`,
+    `- Delivery: Free local delivery above ₹${s.freeDeliveryAbove ?? 499} (₹${s.deliveryCharge ?? 40} below), plus Free Store Pickup in 15 minutes.`,
+    '',
+    '## Categories',
+    ...categories.map(
+      (c) => `- [${c.name}](${baseUrl}/category/${c.slug || slugify(c.name)})`
+    ),
+    '',
+    '## Products Catalog',
+    ...products.map(
+      (p) =>
+        `- [${p.name}](${baseUrl}/product/${getProductSlug(p)}) — ₹${p.price}${
+          p.mrp && p.mrp > p.price ? ` (MRP ₹${p.mrp})` : ''
+        } | Category: ${catMap[p.categoryId] || 'Stationery'} | ${
+          p.stock > 0 ? 'In Stock' : 'Out of Stock'
+        }${p.sku ? ` | SKU: ${p.sku}` : ''}`
+    ),
+    '',
+    '## Frequently Asked Questions',
+    ...faqs.flatMap((f) => [`### ${f.q}`, f.a, '']),
+  ];
+
+  res.type('text/plain; charset=utf-8');
+  res.send(lines.join('\n'));
+});
+
+function readHtmlTemplate() {
+  const distHtml = path.join(DIST_DIR, 'index.html');
+  if (fs.existsSync(distHtml)) {
+    return fs.readFileSync(distHtml, 'utf8');
+  }
+  const rootHtml = path.join(ROOT_DIR, 'index.html');
+  if (fs.existsSync(rootHtml)) {
+    return fs.readFileSync(rootHtml, 'utf8');
+  }
+  return null;
+}
+
+async function renderSeoHtml(req, res) {
+  const template = readHtmlTemplate();
+  if (!template) {
+    return res.status(404).send('App build not found.');
+  }
+  const db = await loadDB();
+  const s = db.settings || {};
+  const baseUrl = getBaseUrl(req);
+  const shopName = s.shopName || 'Satish Pustak Bhandar';
+  const addr = s.address || 'Ekta chowk, Dalmianagar, Dehri, Bihar 821305';
+  const reqPath = req.path || '/';
+
+  let title = `${shopName} — Stationery, Books & Gift Emporium in Dalmianagar`;
+  let description =
+    s.heroSubtitle ||
+    `Shop books, notebooks, pens, art supplies, school kits, and gift hampers online at ${shopName}, ${addr}. Free local delivery above ₹${s.freeDeliveryAbove ?? 499} & Free Store Pickup.`;
+  let ogType = 'website';
+  let ogImage = s.heroImageUrl || '/images/hero-banner.jpg';
+  if (ogImage && !ogImage.startsWith('http')) ogImage = `${baseUrl}${ogImage}`;
+  const canonicalUrl = `${baseUrl}${reqPath === '/' ? '/' : reqPath}`;
+
+  const jsonLdBlocks = [];
+
+  // Always include LocalBusiness + WebSite schema
+  jsonLdBlocks.push({
+    '@context': 'https://schema.org',
+    '@type': 'BookStore',
+    name: shopName,
+    url: `${baseUrl}/`,
+    image: ogImage,
+    logo: s.logoUrl
+      ? s.logoUrl.startsWith('http')
+        ? s.logoUrl
+        : `${baseUrl}${s.logoUrl}`
+      : `${baseUrl}/images/logo.jpg`,
+    telephone: s.phone || '',
+    email: s.email || '',
+    priceRange: '₹',
+    address: {
+      '@type': 'PostalAddress',
+      streetAddress: s.address || 'Ekta chowk, Dalmianagar',
+      addressLocality: 'Dehri',
+      addressRegion: 'Bihar',
+      postalCode: '821305',
+      addressCountry: 'IN',
+    },
+    geo: {
+      '@type': 'GeoCoordinates',
+      latitude: 24.9272,
+      longitude: 84.1883,
+    },
+    areaServed: ['Dalmianagar', 'Dehri-on-Sone', 'Rohtas', 'Bihar'],
+    potentialAction: {
+      '@type': 'SearchAction',
+      target: `${baseUrl}/?q={search_term_string}`,
+      'query-input': 'required name=search_term_string',
+    },
+  });
+
+  if (reqPath.startsWith('/product/')) {
+    const slugParam = decodeURIComponent(reqPath.slice('/product/'.length)).replace(/\/+$/, '');
+    const product = (db.products || []).find(
+      (p) =>
+        p.active !== false &&
+        (getProductSlug(p) === slugParam || p.id === slugParam || slugify(p.name) === slugParam)
+    );
+    if (product) {
+      const cat = (db.categories || []).find((c) => c.id === product.categoryId);
+      title = `${product.name} — ₹${product.price} | ${shopName}`;
+      description =
+        product.description ||
+        `Buy ${product.name} online for ₹${product.price} at ${shopName}, Dalmianagar. ${
+          product.stock > 0 ? 'In stock for fast local delivery or Store Pickup.' : ''
+        }`;
+      ogType = 'product';
+      if (product.image) {
+        ogImage = product.image.startsWith('http') ? product.image : `${baseUrl}${product.image}`;
+      }
+      jsonLdBlocks.push({
+        '@context': 'https://schema.org',
+        '@type': 'Product',
+        name: product.name,
+        description,
+        image: ogImage,
+        sku: product.sku || product.id,
+        category: cat?.name || 'Stationery & Books',
+        brand: { '@type': 'Brand', name: shopName },
+        offers: {
+          '@type': 'Offer',
+          url: canonicalUrl,
+          priceCurrency: 'INR',
+          price: product.price,
+          availability:
+            product.stock > 0 ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock',
+          seller: { '@type': 'Organization', name: shopName },
+        },
+      });
+      jsonLdBlocks.push({
+        '@context': 'https://schema.org',
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Home', item: `${baseUrl}/` },
+          ...(cat
+            ? [
+                {
+                  '@type': 'ListItem',
+                  position: 2,
+                  name: cat.name,
+                  item: `${baseUrl}/category/${cat.slug || slugify(cat.name)}`,
+                },
+              ]
+            : []),
+          { '@type': 'ListItem', position: cat ? 3 : 2, name: product.name, item: canonicalUrl },
+        ],
+      });
+    }
+  } else if (reqPath.startsWith('/category/')) {
+    const slugParam = decodeURIComponent(reqPath.slice('/category/'.length)).replace(/\/+$/, '');
+    const cat = (db.categories || []).find(
+      (c) => (c.slug || slugify(c.name)) === slugParam || c.id === slugParam
+    );
+    if (cat) {
+      const catProducts = (db.products || []).filter(
+        (p) => p.active !== false && p.categoryId === cat.id
+      );
+      title = `${cat.name} — Shop Online at ${shopName}, Dalmianagar`;
+      description = `Browse ${catProducts.length} ${cat.name} items at ${shopName}, Dalmianagar. Fast local delivery & free Store Pickup.`;
+      jsonLdBlocks.push({
+        '@context': 'https://schema.org',
+        '@type': 'CollectionPage',
+        name: cat.name,
+        description,
+        url: canonicalUrl,
+        mainEntity: {
+          '@type': 'ItemList',
+          itemListElement: catProducts.map((p, idx) => ({
+            '@type': 'ListItem',
+            position: idx + 1,
+            url: `${baseUrl}/product/${getProductSlug(p)}`,
+            name: p.name,
+          })),
+        },
+      });
+    }
+  } else {
+    // Homepage / about / contact: add AEO FAQPage schema
+    const faqs = buildFaqEntries(s);
+    jsonLdBlocks.push({
+      '@context': 'https://schema.org',
+      '@type': 'FAQPage',
+      mainEntity: faqs.map((f) => ({
+        '@type': 'Question',
+        name: f.q,
+        acceptedAnswer: { '@type': 'Answer', text: f.a },
+      })),
+    });
+  }
+
+  const gscCode = (s.gscVerificationCode || process.env.GSC_VERIFICATION_CODE || '').trim();
+  const ga4Id = (s.ga4MeasurementId || process.env.GA4_MEASUREMENT_ID || '').trim();
+
+  const headInject = [
+    `<meta name="description" content="${escapeHtml(description)}" />`,
+    `<meta name="robots" content="index, follow, max-image-preview:large" />`,
+    `<link rel="canonical" href="${escapeHtml(canonicalUrl)}" />`,
+    `<meta property="og:type" content="${escapeHtml(ogType)}" />`,
+    `<meta property="og:title" content="${escapeHtml(title)}" />`,
+    `<meta property="og:description" content="${escapeHtml(description)}" />`,
+    `<meta property="og:url" content="${escapeHtml(canonicalUrl)}" />`,
+    `<meta property="og:image" content="${escapeHtml(ogImage)}" />`,
+    `<meta property="og:site_name" content="${escapeHtml(shopName)}" />`,
+    `<meta name="twitter:card" content="summary_large_image" />`,
+    `<meta name="twitter:title" content="${escapeHtml(title)}" />`,
+    `<meta name="twitter:description" content="${escapeHtml(description)}" />`,
+    `<meta name="twitter:image" content="${escapeHtml(ogImage)}" />`,
+    gscCode ? `<meta name="google-site-verification" content="${escapeHtml(gscCode)}" />` : '',
+    ga4Id && /^G-[A-Z0-9]+$/i.test(ga4Id)
+      ? `<script async src="https://www.googletagmanager.com/gtag/js?id=${escapeHtml(
+          ga4Id
+        )}"></script>\n    <script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}gtag('js',new Date());gtag('config','${escapeHtml(
+          ga4Id
+        )}');</script>`
+      : '',
+    ...jsonLdBlocks.map(
+      (b) => `<script type="application/ld+json">${JSON.stringify(b)}</script>`
+    ),
+  ]
+    .filter(Boolean)
+    .join('\n    ');
+
+  const html = template
+    .replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtml(title)}</title>`)
+    .replace('</head>', `    ${headInject}\n  </head>`);
+
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300');
+  res.send(html);
+}
+
+app.get(['/', '/about', '/contact', '/category/:slug', '/product/:slug'], (req, res, next) => {
+  renderSeoHtml(req, res).catch(next);
 });
 
 // Serve built frontend in production

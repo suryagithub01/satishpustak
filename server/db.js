@@ -44,6 +44,8 @@ const DEFAULT_SETTINGS = {
   smtpUser: '',
   smtpPass: '',
   smtpFrom: '',
+  ga4MeasurementId: '',
+  gscVerificationCode: '',
 };
 
 export function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
