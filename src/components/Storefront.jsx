@@ -91,7 +91,12 @@ export default function Storefront({
     const addr = (settings.address || 'Ekta chowk, Dalmianagar').trim();
     const fullAddr = /bihar|821305/i.test(addr) ? addr : `${addr}, Dehri, Bihar 821305`;
     const fallbackQuery = [settings.shopName, fullAddr].filter(Boolean).join(', ');
-    const customEmbed = (settings.mapEmbedUrl || '').trim();
+    const rawCustomEmbed = (settings.mapEmbedUrl || '').trim();
+    const isEmbeddable =
+      /^https:\/\/(www\.|maps\.)?google\.com\/maps(\/embed|\?.*output=embed)/i.test(
+        rawCustomEmbed
+      ) || /^https:\/\/www\.openstreetmap\.org\/export\/embed/i.test(rawCustomEmbed);
+    const customEmbed = isEmbeddable ? rawCustomEmbed : '';
     const rawMapsUrl = (settings.googleMapsUrl || '').trim();
     const isPlaceholderUrl =
       rawMapsUrl === 'https://maps.google.com/?q=Main+Market+Road+Gandhi+Chowk' &&
