@@ -1933,7 +1933,7 @@ async function renderSeoHtml(req, res) {
     s.heroSubtitle ||
     `Shop books, notebooks, pens, art supplies, school kits, and gift hampers online at ${shopName}, ${addr}. Free local delivery above ₹${s.freeDeliveryAbove ?? 499} & Free Store Pickup.`;
   let ogType = 'website';
-  let ogImage = s.heroImageUrl || '/images/hero-banner.jpg';
+  let ogImage = s.logoUrl || '/images/logo.jpg';
   if (ogImage && !ogImage.startsWith('http')) ogImage = `${baseUrl}${ogImage}`;
   const canonicalUrl = `${baseUrl}${reqPath === '/' ? '/' : reqPath}`;
 
@@ -2086,11 +2086,14 @@ async function renderSeoHtml(req, res) {
     `<meta property="og:description" content="${escapeHtml(description)}" />`,
     `<meta property="og:url" content="${escapeHtml(canonicalUrl)}" />`,
     `<meta property="og:image" content="${escapeHtml(ogImage)}" />`,
+    `<meta property="og:image:alt" content="${escapeHtml(shopName)}" />`,
+    `<meta property="og:locale" content="en_IN" />`,
     `<meta property="og:site_name" content="${escapeHtml(shopName)}" />`,
     `<meta name="twitter:card" content="summary_large_image" />`,
     `<meta name="twitter:title" content="${escapeHtml(title)}" />`,
     `<meta name="twitter:description" content="${escapeHtml(description)}" />`,
     `<meta name="twitter:image" content="${escapeHtml(ogImage)}" />`,
+    `<meta name="twitter:image:alt" content="${escapeHtml(shopName)}" />`,
     gscCode ? `<meta name="google-site-verification" content="${escapeHtml(gscCode)}" />` : '',
     ga4Id && /^G-[A-Z0-9]+$/i.test(ga4Id)
       ? `<script async src="https://www.googletagmanager.com/gtag/js?id=${escapeHtml(
