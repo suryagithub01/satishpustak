@@ -2239,7 +2239,7 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
 
                 <div className="sm:col-span-2">
                   <label className="mb-1 block text-xs font-semibold text-[#374151]">
-                    Google Maps Embed URL (Optional — auto-generated from address if blank)
+                    Google Maps Embed URL (Optional — auto-generated from shop name &amp; address if blank)
                   </label>
                   <input
                     type="url"
@@ -2248,6 +2248,9 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
                     placeholder="https://www.google.com/maps/embed?pb=..."
                     className="w-full rounded-xl border border-[#E2D9CB] px-3.5 py-2 text-sm"
                   />
+                  <p className="mt-1 text-[11px] text-[#6B7280]">
+                    Note: Only <code>google.com/maps/embed?...</code> URLs (from Google Maps → Share → Embed a map) can load inside the map box. Short <code>share.google/...</code> links are blocked by Google from embedding, so use them in &ldquo;Google Maps Link&rdquo; above instead.
+                  </p>
                 </div>
 
                 <div className="sm:col-span-2">

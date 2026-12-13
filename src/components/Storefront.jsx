@@ -104,7 +104,7 @@ export default function Storefront({
       settings.address !== 'Main Market Road, Near Gandhi Chowk, City Center';
     const mapsUrl = isPlaceholderUrl ? '' : rawMapsUrl;
 
-    let embedQuery = fullAddr;
+    let embedQuery = fallbackQuery;
     if (mapsUrl) {
       const coordMatch = mapsUrl.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
       if (coordMatch) {
