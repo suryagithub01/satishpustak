@@ -99,26 +99,24 @@ export default function Storefront({
       settings.address !== 'Main Market Road, Near Gandhi Chowk, City Center';
     const mapsUrl = isPlaceholderUrl ? '' : rawMapsUrl;
 
-    let embedQuery = fallbackQuery;
+    let lat = 24.9095;
+    let lng = 84.187;
     if (mapsUrl) {
       const coordMatch = mapsUrl.match(/@(-?\d+\.\d+),(-?\d+\.\d+)/);
       if (coordMatch) {
-        embedQuery = `${coordMatch[1]},${coordMatch[2]}`;
-      } else {
-        try {
-          const parsed = new URL(mapsUrl);
-          const q = parsed.searchParams.get('q') || parsed.searchParams.get('query');
-          if (q) embedQuery = q;
-        } catch {
-          // Use fallbackQuery if URL is malformed
-        }
+        lat = Number(coordMatch[1]);
+        lng = Number(coordMatch[2]);
       }
     }
+    const delta = 0.012;
+    const osmEmbedUrl = `https://www.openstreetmap.org/export/embed.html?bbox=${(
+      lng - delta
+    ).toFixed(4)}%2C${(lat - delta).toFixed(4)}%2C${(lng + delta).toFixed(4)}%2C${(
+      lat + delta
+    ).toFixed(4)}&layer=mapnik&marker=${lat.toFixed(4)}%2C${lng.toFixed(4)}`;
 
     return {
-      embedUrl:
-        customEmbed ||
-        `https://maps.google.com/maps?q=${encodeURIComponent(embedQuery)}&t=&z=15&ie=UTF8&iwloc=&output=embed`,
+      embedUrl: customEmbed || osmEmbedUrl,
       directionsUrl:
         mapsUrl ||
         `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(fallbackQuery)}`,
@@ -693,7 +691,7 @@ export default function Storefront({
           </div>
         </div>
         <div className="border-t border-[#EFE8DC] bg-[#FAF7F2] py-4 text-center text-xs text-[#8A8175]">
-          © {new Date().getFullYear()} {settings.shopName}. All rights reserved.
+          © {new Date().getFullYear()} {(settings.shopName || 'Satish Pustak Bhandar').trim()}. All rights reserved.
         </div>
       </footer>
 
@@ -702,7 +700,7 @@ export default function Storefront({
         href={generalWaUrl}
         target="_blank"
         rel="noopener noreferrer"
-        className="fixed bottom-4 right-4 sm:bottom-5 sm:right-5 z-40 flex h-12 w-12 sm:h-auto sm:w-auto items-center justify-center gap-2 rounded-full bg-[#25D366] sm:px-4 sm:py-3 text-sm font-bold text-white shadow-lg transition hover:scale-105 hover:bg-[#1EB958]"
+        className="fixed bottom-4 left-4 sm:bottom-5 sm:left-5 z-40 flex h-12 w-12 sm:h-auto sm:w-auto items-center justify-center gap-2 rounded-full bg-[#25D366] sm:px-4 sm:py-3 text-sm font-bold text-white shadow-lg transition hover:scale-105 hover:bg-[#1EB958]"
         aria-label="Chat on WhatsApp"
       >
         <MessageCircle className="h-5 w-5" />

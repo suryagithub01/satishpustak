@@ -94,6 +94,7 @@ export default function Navbar({
             href={waUrl}
             target="_blank"
             rel="noopener noreferrer"
+            aria-label="Chat on WhatsApp"
             className="hidden items-center gap-1.5 rounded-full bg-[#25D366]/12 px-3.5 py-2 text-xs font-semibold text-[#128C7E] transition hover:bg-[#25D366]/20 sm:inline-flex sm:text-sm"
           >
             <MessageCircle className="h-4 w-4" />

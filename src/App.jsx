@@ -13,12 +13,22 @@ const AuthModal = lazy(() => import('./components/AuthModal'));
 const UserAccountModal = lazy(() => import('./components/UserAccountModal'));
 const AdminPanel = lazy(() => import('./components/AdminPanel'));
 
-function isAdminPath() {
-  return (
-    window.location.pathname === '/admin' ||
-    window.location.pathname.startsWith('/admin/') ||
-    window.location.hash === '#admin'
-  );
+function resolveRoute() {
+  const path = window.location.pathname.replace(/\/+$/, '') || '/';
+  if (path === '/admin' || path.startsWith('/admin/') || window.location.hash === '#admin') {
+    return 'admin';
+  }
+  if (
+    path === '/' ||
+    path === '/login' ||
+    path === '/account' ||
+    path === '/cart' ||
+    path === '/about' ||
+    path === '/contact'
+  ) {
+    return 'store';
+  }
+  return 'not-found';
 }
 
 function readStoreCache() {
@@ -32,7 +42,7 @@ function readStoreCache() {
 export default function App() {
   const initialCache = readStoreCache();
 
-  const [view, setView] = useState(() => (isAdminPath() ? 'admin' : 'store'));
+  const [view, setView] = useState(() => resolveRoute());
   const [loading, setLoading] = useState(() => !initialCache);
   const [settings, setSettings] = useState(
     () =>
@@ -105,14 +115,25 @@ export default function App() {
   }, [cart]);
 
   useEffect(() => {
-    const syncRoute = () => {
-      setView(isAdminPath() ? 'admin' : 'store');
+    const applyDeepLink = () => {
+      const nextView = resolveRoute();
+      setView(nextView);
+      const path = window.location.pathname.replace(/\/+$/, '') || '/';
+      if (path === '/login') setAuthOpen(true);
+      else if (path === '/account') setAccountOpen(true);
+      else if (path === '/cart') setCartOpen(true);
+      else if (path === '/contact' || path === '/about') {
+        setTimeout(() => {
+          document.getElementById('contact')?.scrollIntoView({ behavior: 'smooth' });
+        }, 150);
+      }
     };
-    window.addEventListener('popstate', syncRoute);
-    window.addEventListener('hashchange', syncRoute);
+    applyDeepLink();
+    window.addEventListener('popstate', applyDeepLink);
+    window.addEventListener('hashchange', applyDeepLink);
     return () => {
-      window.removeEventListener('popstate', syncRoute);
-      window.removeEventListener('hashchange', syncRoute);
+      window.removeEventListener('popstate', applyDeepLink);
+      window.removeEventListener('hashchange', applyDeepLink);
     };
   }, []);
 
@@ -211,6 +232,26 @@ export default function App() {
       >
         <AdminPanel onBackToStore={backToStore} onStoreMutated={loadStore} />
       </Suspense>
+    );
+  }
+
+  if (view === 'not-found') {
+    return (
+      <div className="flex min-h-screen flex-col items-center justify-center bg-[#FAF7F2] px-4 text-center">
+        <div className="max-w-md rounded-3xl border border-[#EAE2D6] bg-white p-8 shadow-sm">
+          <div className="text-xs font-bold uppercase tracking-widest text-[#D96B27]">404 Error</div>
+          <h1 className="mt-2 font-display text-3xl font-bold text-[#1E3A5F]">Page Not Found</h1>
+          <p className="mt-2 text-sm text-[#6B7280]">
+            The page <code className="rounded bg-[#FAF7F2] px-1.5 py-0.5 text-xs">{window.location.pathname}</code> does not exist.
+          </p>
+          <button
+            onClick={backToStore}
+            className="mt-6 rounded-full bg-[#1E3A5F] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[#162C49]"
+          >
+            Back to Store
+          </button>
+        </div>
+      </div>
     );
   }
 

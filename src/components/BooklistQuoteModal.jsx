@@ -27,6 +27,11 @@ export default function BooklistQuoteModal({ isOpen, onClose, settings }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    const digits = String(form.phone || '').replace(/\D/g, '').slice(-10);
+    if (!/^[6-9]\d{9}$/.test(digits)) {
+      setError('Please enter a valid 10-digit Indian mobile number.');
+      return;
+    }
     setSubmitting(true);
     try {
       const fd = new FormData();

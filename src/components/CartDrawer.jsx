@@ -49,6 +49,7 @@ export default function CartDrawer({
           </div>
           <button
             onClick={onClose}
+            aria-label="Close cart"
             className="rounded-full p-2 text-[#6B7280] transition hover:bg-[#FAF7F2] hover:text-[#1F242D]"
           >
             <X className="h-5 w-5" />
@@ -129,6 +130,7 @@ export default function CartDrawer({
                       <div className="flex items-center rounded-full border border-[#E2D9CB] bg-[#FAF7F2]">
                         <button
                           onClick={() => onUpdateQty(item.productId, item.quantity - 1)}
+                          aria-label={`Decrease quantity of ${item.name}`}
                           className="p-1.5 text-[#1E3A5F] hover:text-[#D96B27]"
                         >
                           <Minus className="h-3.5 w-3.5" />
@@ -138,6 +140,7 @@ export default function CartDrawer({
                         </span>
                         <button
                           onClick={() => onUpdateQty(item.productId, item.quantity + 1)}
+                          aria-label={`Increase quantity of ${item.name}`}
                           className="p-1.5 text-[#1E3A5F] hover:text-[#D96B27]"
                         >
                           <Plus className="h-3.5 w-3.5" />

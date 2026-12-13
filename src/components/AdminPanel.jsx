@@ -1161,6 +1161,23 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
                   placeholder="Search name or SKU..."
                   className="flex-1 sm:flex-none rounded-full border border-[#E2D9CB] bg-white px-4 py-2 text-sm focus:border-[#1E3A5F] focus:outline-none"
                 />
+                {categories.some((c) => !products.some((p) => p.categoryId === c.id && p.active !== false)) && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const res = await apiFetch('/api/admin/products/seed-empty', { method: 'POST' });
+                        showToast(`Added ${res.addedCount} sample products to empty categories!`);
+                        await Promise.all([loadAllAdminData(), onStoreMutated()]);
+                      } catch (err) {
+                        showToast(err.message);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-[#1E3A5F] bg-white px-4 py-2 text-xs font-semibold text-[#1E3A5F] hover:bg-[#1E3A5F] hover:text-white"
+                  >
+                    Stock Empty Categories
+                  </button>
+                )}
                 <button
                   onClick={openNewProduct}
                   className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#1E3A5F] px-4 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-[#162C49]"
@@ -2366,9 +2383,10 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
                   </label>
                   <input
                     type="password"
+                    minLength={8}
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="Enter new password (min 4 characters)"
+                    placeholder="Enter new password (min 8 characters)"
                     className="w-full rounded-xl border border-[#E2D9CB] px-3.5 py-2 text-sm"
                   />
                 </div>

@@ -6,6 +6,7 @@ const STEPS = ['Pending', 'Confirmed', 'Packed', 'Shipped', 'Delivered'];
 
 export default function OrderTrackerModal({ isOpen, onClose }) {
   const [query, setQuery] = useState('');
+  const [contact, setContact] = useState('');
   const [order, setOrder] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -14,12 +15,19 @@ export default function OrderTrackerModal({ isOpen, onClose }) {
 
   const handleTrack = async (e) => {
     e.preventDefault();
-    if (!query.trim()) return;
+    if (!query.trim() || !contact.trim()) {
+      setError('Please enter both your Order ID and registered phone number or email.');
+      return;
+    }
     setError('');
     setOrder(null);
     setLoading(true);
     try {
-      const data = await apiFetch(`/api/orders/track/${encodeURIComponent(query.trim())}`);
+      const data = await apiFetch(
+        `/api/orders/track/${encodeURIComponent(query.trim())}?contact=${encodeURIComponent(
+          contact.trim()
+        )}`
+      );
       setOrder(data.order);
     } catch (err) {
       setError(err.message || 'Order not found.');
@@ -41,6 +49,7 @@ export default function OrderTrackerModal({ isOpen, onClose }) {
       >
         <button
           onClick={onClose}
+          aria-label="Close order tracker"
           className="absolute right-4 top-4 rounded-full p-2 text-[#6B7280] hover:bg-[#FAF7F2]"
         >
           <X className="h-5 w-5" />
@@ -48,25 +57,36 @@ export default function OrderTrackerModal({ isOpen, onClose }) {
 
         <h2 className="font-display text-2xl font-bold text-[#1E3A5F]">Track Your Order</h2>
         <p className="mt-1 text-sm text-[#6B7280]">
-          Enter your Order ID (e.g. <span className="font-semibold text-[#1E3A5F]">SPB-1001</span>{' '}
-          or <span className="font-semibold text-[#1E3A5F]">SPB-1003</span>) to check live status.
+          Enter your Order ID (e.g. <span className="font-semibold text-[#1E3A5F]">SPB-1001</span>)
+          and your registered phone number or email.
         </p>
 
-        <form onSubmit={handleTrack} className="mt-4 flex gap-2">
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Enter Order ID (e.g. SPB-1003)"
-            className="flex-1 rounded-full border border-[#E2D9CB] px-4 py-2.5 text-sm focus:border-[#1E3A5F] focus:outline-none"
-          />
+        <form onSubmit={handleTrack} className="mt-4 space-y-2.5">
+          <div className="flex flex-col sm:flex-row gap-2">
+            <input
+              type="text"
+              required
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Order ID (e.g. SPB-1001)"
+              className="flex-1 rounded-full border border-[#E2D9CB] px-4 py-2.5 text-sm focus:border-[#1E3A5F] focus:outline-none"
+            />
+            <input
+              type="text"
+              required
+              value={contact}
+              onChange={(e) => setContact(e.target.value)}
+              placeholder="Phone or Email"
+              className="flex-1 rounded-full border border-[#E2D9CB] px-4 py-2.5 text-sm focus:border-[#1E3A5F] focus:outline-none"
+            />
+          </div>
           <button
             type="submit"
             disabled={loading}
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#1E3A5F] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#162C49]"
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-[#1E3A5F] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#162C49]"
           >
             <Search className="h-4 w-4" />
-            Track
+            {loading ? 'Checking...' : 'Track Order'}
           </button>
         </form>
 

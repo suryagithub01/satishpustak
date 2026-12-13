@@ -102,7 +102,10 @@ export default function CheckoutModal({
   if (!isOpen) return null;
 
   const handleApplyCoupon = async () => {
-    if (!couponInput.trim()) return;
+    if (!couponInput.trim()) {
+      setCouponError('Please enter a coupon code.');
+      return;
+    }
     setCouponError('');
     setApplyingCoupon(true);
     try {
@@ -167,6 +170,11 @@ export default function CheckoutModal({
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    const cleanPhone = String(form.phone || '').replace(/\D/g, '').slice(-10);
+    if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
+      setError('Please enter a valid 10-digit Indian mobile number.');
+      return;
+    }
     setSubmitting(true);
     try {
       if (form.paymentMethod === 'Razorpay') {

@@ -5,7 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadDB, saveDB, savePublicFile, hashPassword, verifyPassword } from './db.js';
+import { loadDB, saveDB, savePublicFile, hashPassword, verifyPassword, createSeedData } from './db.js';
 import { sendOrderConfirmationEmail, sendPromoEmail, sendActivityEmail } from './mailer.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -17,9 +17,43 @@ const DIST_DIR = path.join(ROOT_DIR, 'dist');
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
 const app = express();
+app.disable('x-powered-by');
 const PORT = process.env.PORT || 5050;
 
-app.use(cors());
+const ALLOWED_ORIGINS = (process.env.ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin) return callback(null, true);
+      if (
+        origin === 'https://satish-pustak1.vercel.app' ||
+        /^https:\/\/satish-pustak1-[a-z0-9-]+\.vercel\.app$/i.test(origin) ||
+        /^http:\/\/localhost:\d+$/i.test(origin) ||
+        /^http:\/\/127\.0\.0\.1:\d+$/i.test(origin) ||
+        ALLOWED_ORIGINS.includes(origin)
+      ) {
+        return callback(null, true);
+      }
+      return callback(new Error('Not allowed by CORS'));
+    },
+    credentials: true,
+  })
+);
+
+app.use((_req, res, next) => {
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader(
+    'Content-Security-Policy',
+    "default-src 'self'; script-src 'self' 'unsafe-inline' https://checkout.razorpay.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.public.blob.vercel-storage.com https://*.openstreetmap.org; frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://www.openstreetmap.org https://maps.google.com https://www.google.com; connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com https://checkout.razorpay.com;"
+  );
+  next();
+});
 app.use(express.json({ limit: '5mb' }));
 app.use('/uploads', express.static(UPLOADS_DIR));
 
@@ -70,7 +104,7 @@ async function requireAdmin(req, res, next) {
     const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
     const db = await loadDB();
     const decoded = verifyToken(token, db.admin.secret);
-    if (!decoded || (decoded.role && decoded.role !== 'admin')) {
+    if (!decoded || decoded.role !== 'admin') {
       return res.status(401).json({ error: 'Unauthorized. Please log in as admin.' });
     }
     req.adminUser = decoded.u;
@@ -315,8 +349,9 @@ app.post('/api/coupons/validate', async (req, res) => {
 
 app.post('/api/booklist-quotes', upload.single('photo'), async (req, res) => {
   const { customerName, phone, schoolOrClass, notes } = req.body || {};
-  if (!customerName?.trim() || !phone?.trim()) {
-    return res.status(400).json({ error: 'Your name and phone number are required.' });
+  const cleanP = normalizePhone(phone);
+  if (!customerName?.trim() || cleanP.length !== 10) {
+    return res.status(400).json({ error: 'Your name and a valid 10-digit mobile number are required.' });
   }
   let imageUrl = '';
   if (req.file) {
@@ -498,12 +533,12 @@ app.post('/api/orders', async (req, res) => {
   } = req.body || {};
 
   const resolvedDeliveryType = deliveryType === 'pickup' ? 'pickup' : 'delivery';
-  if (!customerName?.trim() || !phone?.trim() || (resolvedDeliveryType !== 'pickup' && !address?.trim())) {
-    return res.status(400).json({ error: 'Name, phone number, and delivery address are required.' });
+  const cleanP = normalizePhone(phone);
+  if (!customerName?.trim() || cleanP.length !== 10 || (resolvedDeliveryType !== 'pickup' && !address?.trim())) {
+    return res.status(400).json({ error: 'Name, valid 10-digit mobile number, and delivery address are required.' });
   }
   const db = await loadDB();
   let loggedInUser = getOptionalCustomer(req, db);
-  const cleanP = normalizePhone(phone);
   const resolvedEmail = (customerEmail || loggedInUser?.email || '').trim().toLowerCase();
   if (!resolvedEmail || !resolvedEmail.includes('@')) {
     return res.status(400).json({ error: 'A valid email address is required for order confirmation.' });
@@ -541,17 +576,19 @@ app.post('/api/orders', async (req, res) => {
     if (existing) {
       loggedInUser = existing;
     } else {
-      const initialPass =
-        accountPassword && String(accountPassword).trim().length >= 4
-          ? String(accountPassword).trim()
-          : cleanP || '123456';
+      const userPass = accountPassword ? String(accountPassword).trim() : '';
+      if (userPass && userPass.length < 8) {
+        return res.status(400).json({ error: 'Account password must be at least 8 characters.' });
+      }
+      const initialPass = userPass || crypto.randomBytes(32).toString('hex');
       loggedInUser = {
         id: `usr-${Date.now()}`,
         name: customerName.trim(),
         phone: cleanP || phone.trim(),
         email: resolvedEmail,
         passwordHash: hashPassword(initialPass),
-        address: address.trim(),
+        passwordNeedsSetup: !userPass,
+        address: resolvedDeliveryType === 'pickup' ? '' : address.trim(),
         city: (city || '').trim(),
         pincode: (pincode || '').trim(),
         preferredPayment: paymentMethod || 'COD',
@@ -651,11 +688,24 @@ app.post('/api/orders', async (req, res) => {
 app.get('/api/orders/track/:orderNumber', async (req, res) => {
   const db = await loadDB();
   const query = String(req.params.orderNumber || '').trim().toUpperCase();
-  const order = db.orders.find(
-    (o) => o.orderNumber.toUpperCase() === query || o.phone.replace(/\D/g, '').endsWith(query)
-  );
+  const contact = String(req.query.contact || '').trim();
+  if (!query || !contact) {
+    return res
+      .status(400)
+      .json({ error: 'Please enter both your Order ID and registered phone number or email.' });
+  }
+  const cleanContactPhone = normalizePhone(contact);
+  const contactLower = contact.toLowerCase();
+  const order = db.orders.find((o) => {
+    if (o.orderNumber.toUpperCase() !== query) return false;
+    const phoneMatch = cleanContactPhone.length === 10 && normalizePhone(o.phone) === cleanContactPhone;
+    const emailMatch = o.customerEmail && o.customerEmail.toLowerCase() === contactLower;
+    return phoneMatch || emailMatch;
+  });
   if (!order) {
-    return res.status(404).json({ error: 'No order found with that Order ID.' });
+    return res.status(404).json({
+      error: 'No matching order found. Please check your Order ID and registered phone or email.',
+    });
   }
   res.json({ order });
 });
@@ -667,10 +717,10 @@ app.get('/api/orders/track/:orderNumber', async (req, res) => {
 app.post('/api/auth/signup', async (req, res) => {
   const { name, phone, email, password } = req.body || {};
   const cleanP = normalizePhone(phone);
-  if (!name?.trim() || cleanP.length < 10 || String(password || '').trim().length < 4) {
+  if (!name?.trim() || cleanP.length !== 10 || String(password || '').trim().length < 8) {
     return res
       .status(400)
-      .json({ error: 'Name, 10-digit phone number, and password (min 4 chars) are required.' });
+      .json({ error: 'Name, valid 10-digit mobile number, and password (min 8 characters) are required.' });
   }
   const db = await loadDB();
   const exists = (db.users || []).find(
@@ -760,6 +810,76 @@ app.post('/api/auth/login', async (req, res) => {
   res.json({ token, user: sanitizeUser(user), loginEmail });
 });
 
+app.post('/api/auth/forgot-password', async (req, res) => {
+  const { identifier } = req.body || {};
+  const idStr = String(identifier || '').trim();
+  if (!idStr) {
+    return res.status(400).json({ error: 'Please enter your registered phone number or email.' });
+  }
+  const cleanP = normalizePhone(idStr);
+  const db = await loadDB();
+  const user = (db.users || []).find(
+    (u) =>
+      (cleanP.length === 10 && normalizePhone(u.phone) === cleanP) ||
+      (u.email && u.email.toLowerCase() === idStr.toLowerCase())
+  );
+  if (!user || !user.email) {
+    return res.status(404).json({ error: 'No account with an email address was found for that phone/email.' });
+  }
+  const code = generateOtp();
+  user.resetCode = code;
+  user.resetCodeExp = Date.now() + 15 * 60 * 1000;
+  const emailRes = await sendActivityEmail({
+    to: user.email,
+    customerName: user.name,
+    badge: 'Password Recovery',
+    title: 'Reset Your Account Password',
+    highlightCode: code,
+    details: [
+      'Enter this 6-digit recovery code to set a new password.',
+      'This code expires in 15 minutes.',
+    ],
+    settings: db.settings,
+  });
+  addUserActivity(user, 'Password Reset Requested', `Recovery code sent to ${user.email}`, emailRes?.previewUrl || '');
+  await saveDB(db);
+  const [local, domain] = user.email.split('@');
+  const maskedEmail = `${local.slice(0, 2)}***@${domain}`;
+  res.json({ ok: true, maskedEmail, emailRes });
+});
+
+app.post('/api/auth/reset-password', async (req, res) => {
+  const { identifier, code, newPassword } = req.body || {};
+  const idStr = String(identifier || '').trim();
+  const cleanPass = String(newPassword || '').trim();
+  if (!idStr || !code || cleanPass.length < 8) {
+    return res.status(400).json({
+      error: 'Phone/email, 6-digit recovery code, and new password (min 8 characters) are required.',
+    });
+  }
+  const cleanP = normalizePhone(idStr);
+  const db = await loadDB();
+  const user = (db.users || []).find(
+    (u) =>
+      (cleanP.length === 10 && normalizePhone(u.phone) === cleanP) ||
+      (u.email && u.email.toLowerCase() === idStr.toLowerCase())
+  );
+  if (!user || !user.resetCode || String(code).trim() !== String(user.resetCode)) {
+    return res.status(400).json({ error: 'Invalid recovery code.' });
+  }
+  if (!user.resetCodeExp || user.resetCodeExp < Date.now()) {
+    return res.status(400).json({ error: 'Recovery code has expired. Please request a new one.' });
+  }
+  user.passwordHash = hashPassword(cleanPass);
+  user.passwordNeedsSetup = false;
+  user.resetCode = '';
+  user.resetCodeExp = 0;
+  addUserActivity(user, 'Password Reset', 'Account password updated via recovery code');
+  await saveDB(db);
+  const token = signToken(user.phone, db.admin.secret, 'customer', user.id);
+  res.json({ ok: true, token, user: sanitizeUser(user) });
+});
+
 app.post('/api/auth/verify-email', requireCustomer, async (req, res) => {
   const { code } = req.body || {};
   const user = req.customer;
@@ -817,8 +937,12 @@ app.put('/api/auth/profile', requireCustomer, async (req, res) => {
   if (pincode !== undefined) user.pincode = String(pincode).trim();
   if (preferredPayment !== undefined) user.preferredPayment = String(preferredPayment).trim();
   if (savedUpiId !== undefined) user.savedUpiId = String(savedUpiId).trim();
-  if (newPassword && String(newPassword).trim().length >= 4) {
+  if (newPassword !== undefined && String(newPassword).trim() !== '') {
+    if (String(newPassword).trim().length < 8) {
+      return res.status(400).json({ error: 'New password must be at least 8 characters.' });
+    }
     user.passwordHash = hashPassword(String(newPassword).trim());
+    user.passwordNeedsSetup = false;
   }
   let activityEmail = null;
   if (user.email) {
@@ -923,6 +1047,23 @@ app.post('/api/admin/upload', requireAdmin, upload.single('image'), async (req, 
 
 app.get('/api/admin/products', requireAdmin, (req, res) => {
   res.json({ products: req.db.products });
+});
+
+app.post('/api/admin/products/seed-empty', requireAdmin, async (req, res) => {
+  const db = req.db;
+  const seed = createSeedData();
+  const occupiedCategoryIds = new Set(
+    (db.products || []).filter((p) => p.active !== false).map((p) => p.categoryId)
+  );
+  const existingIds = new Set((db.products || []).map((p) => p.id));
+  const toAdd = (seed.products || []).filter(
+    (sp) => !occupiedCategoryIds.has(sp.categoryId) && !existingIds.has(sp.id)
+  );
+  if (toAdd.length > 0) {
+    db.products = [...(db.products || []), ...toAdd];
+    await saveDB(db);
+  }
+  res.json({ addedCount: toAdd.length, products: db.products });
 });
 
 app.post('/api/admin/products', requireAdmin, async (req, res) => {
@@ -1523,7 +1664,10 @@ app.put('/api/admin/settings', requireAdmin, async (req, res) => {
   if (body.deliveryCharge !== undefined) {
     db.settings.deliveryCharge = Math.max(0, Number(body.deliveryCharge) || 0);
   }
-  if (body.newPassword && String(body.newPassword).trim().length >= 4) {
+  if (body.newPassword && String(body.newPassword).trim() !== '') {
+    if (String(body.newPassword).trim().length < 8) {
+      return res.status(400).json({ error: 'New admin password must be at least 8 characters.' });
+    }
     db.admin.passwordHash = hashPassword(String(body.newPassword).trim());
   }
   await saveDB(db);

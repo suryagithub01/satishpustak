@@ -3,24 +3,70 @@ import { X, User, Phone, Mail, Lock, Loader2, Sparkles } from 'lucide-react';
 import { apiFetch } from '../utils/api';
 
 export default function AuthModal({ isOpen, onClose, settings, promptMessage, onAuthSuccess }) {
-  const [mode, setMode] = useState('login'); // 'login' | 'signup'
+  const [mode, setMode] = useState('login'); // 'login' | 'signup' | 'forgot' | 'reset'
   const [form, setForm] = useState({
     name: '',
     phone: '',
     email: '',
     identifier: '',
     password: '',
+    resetCode: '',
+    newPassword: '',
   });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [infoMsg, setInfoMsg] = useState('');
 
   if (!isOpen) return null;
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setInfoMsg('');
+
+    if (mode === 'signup') {
+      const digits = String(form.phone || '').replace(/\D/g, '').slice(-10);
+      if (!/^[6-9]\d{9}$/.test(digits)) {
+        setError('Please enter a valid 10-digit Indian mobile number.');
+        return;
+      }
+      if (String(form.password || '').trim().length < 8) {
+        setError('Password must be at least 8 characters long.');
+        return;
+      }
+    }
+
     setLoading(true);
     try {
+      if (mode === 'forgot') {
+        const res = await apiFetch('/api/auth/forgot-password', {
+          method: 'POST',
+          body: JSON.stringify({ identifier: form.identifier }),
+        });
+        setInfoMsg(`6-digit recovery code sent to ${res.maskedEmail}.`);
+        setMode('reset');
+        return;
+      }
+
+      if (mode === 'reset') {
+        if (String(form.newPassword || '').trim().length < 8) {
+          setError('New password must be at least 8 characters long.');
+          return;
+        }
+        const res = await apiFetch('/api/auth/reset-password', {
+          method: 'POST',
+          body: JSON.stringify({
+            identifier: form.identifier,
+            code: form.resetCode,
+            newPassword: form.newPassword,
+          }),
+        });
+        localStorage.setItem('spb_user_token', res.token);
+        onAuthSuccess(res.user);
+        onClose();
+        return;
+      }
+
       const data =
         mode === 'login'
           ? await apiFetch('/api/auth/login', {
@@ -195,20 +241,69 @@ export default function AuthModal({ isOpen, onClose, settings, promptMessage, on
           )}
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-[#374151]">Password *</label>
-            <div className="relative">
-              <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9A9185]" />
-              <input
-                required
-                type="password"
-                minLength={4}
-                value={form.password}
-                onChange={(e) => setForm({ ...form, password: e.target.value })}
-                placeholder="Min 4 characters"
-                className="w-full rounded-xl border border-[#E2D9CB] py-2.5 pl-10 pr-3.5 text-sm focus:border-[#1E3A5F] focus:outline-none"
-              />
+            <div className="mb-1 flex items-center justify-between">
+              <label className="block text-xs font-semibold text-[#374151]">
+                {mode === 'reset' ? 'New Password *' : mode === 'forgot' ? '' : 'Password *'}
+              </label>
+              {mode === 'login' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('forgot');
+                    setError('');
+                    setInfoMsg('');
+                  }}
+                  className="text-xs font-semibold text-[#D96B27] hover:underline"
+                >
+                  Forgot password?
+                </button>
+              )}
             </div>
+
+            {mode === 'forgot' ? null : mode === 'reset' ? (
+              <div className="space-y-3">
+                <input
+                  required
+                  type="text"
+                  value={form.resetCode}
+                  onChange={(e) => setForm({ ...form, resetCode: e.target.value })}
+                  placeholder="6-digit recovery code"
+                  className="w-full rounded-xl border border-[#E2D9CB] px-3.5 py-2.5 text-sm focus:border-[#1E3A5F] focus:outline-none"
+                />
+                <div className="relative">
+                  <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9A9185]" />
+                  <input
+                    required
+                    type="password"
+                    minLength={8}
+                    value={form.newPassword}
+                    onChange={(e) => setForm({ ...form, newPassword: e.target.value })}
+                    placeholder="New password (min 8 characters)"
+                    className="w-full rounded-xl border border-[#E2D9CB] py-2.5 pl-10 pr-3.5 text-sm focus:border-[#1E3A5F] focus:outline-none"
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="relative">
+                <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9A9185]" />
+                <input
+                  required
+                  type="password"
+                  minLength={mode === 'signup' ? 8 : 4}
+                  value={form.password}
+                  onChange={(e) => setForm({ ...form, password: e.target.value })}
+                  placeholder={mode === 'signup' ? 'Min 8 characters' : 'Enter your password'}
+                  className="w-full rounded-xl border border-[#E2D9CB] py-2.5 pl-10 pr-3.5 text-sm focus:border-[#1E3A5F] focus:outline-none"
+                />
+              </div>
+            )}
           </div>
+
+          {infoMsg && (
+            <div className="rounded-xl bg-emerald-50 px-3.5 py-2.5 text-xs font-semibold text-emerald-800">
+              {infoMsg}
+            </div>
+          )}
 
           <button
             type="submit"
@@ -216,8 +311,28 @@ export default function AuthModal({ isOpen, onClose, settings, promptMessage, on
             className="flex w-full items-center justify-center gap-2 rounded-full bg-[#1E3A5F] py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#162C49] disabled:opacity-60"
           >
             {loading && <Loader2 className="h-4 w-4 animate-spin" />}
-            {mode === 'login' ? 'Sign In' : 'Create Account'}
+            {mode === 'login'
+              ? 'Sign In'
+              : mode === 'signup'
+                ? 'Create Account'
+                : mode === 'forgot'
+                  ? 'Send Recovery Code'
+                  : 'Reset Password & Sign In'}
           </button>
+
+          {(mode === 'forgot' || mode === 'reset') && (
+            <button
+              type="button"
+              onClick={() => {
+                setMode('login');
+                setError('');
+                setInfoMsg('');
+              }}
+              className="w-full text-center text-xs font-semibold text-[#6B7280] hover:text-[#1E3A5F]"
+            >
+              Back to Sign In
+            </button>
+          )}
         </form>
       </div>
     </div>
