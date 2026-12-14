@@ -381,6 +381,11 @@ export default function App() {
             product={selectedProduct}
             categoryName={categoryNameMap[selectedProduct.categoryId] || ''}
             settings={settings}
+            user={user}
+            onOpenAuth={() => {
+              setAuthPrompt('Sign in with your account to leave verified buyer feedback.');
+              setAuthOpen(true);
+            }}
             onClose={() => {
               setSelectedProduct(null);
               if (window.location.pathname.startsWith('/product/')) {

@@ -147,7 +147,10 @@ export async function apiFetch(url, options = {}) {
   const userToken = localStorage.getItem('spb_user_token');
   if (adminToken && url.startsWith('/api/admin')) {
     headers.Authorization = `Bearer ${adminToken}`;
-  } else if (userToken && (url.startsWith('/api/auth') || url === '/api/orders')) {
+  } else if (
+    userToken &&
+    (url.startsWith('/api/auth') || url === '/api/orders' || url.includes('/reviews'))
+  ) {
     headers.Authorization = `Bearer ${userToken}`;
   }
   const res = await fetch(url, { ...options, headers });

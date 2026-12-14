@@ -1199,22 +1199,45 @@ app.put('/api/admin/products/:id', requireAdmin, async (req, res) => {
   res.json({ product: db.products[idx] });
 });
 
-app.post('/api/products/:id/reviews', async (req, res) => {
-  const { authorName, rating, comment } = req.body || {};
-  const cleanName = String(authorName || '').trim();
+app.post('/api/products/:id/reviews', requireCustomer, async (req, res) => {
+  const { rating, comment } = req.body || {};
+  const user = req.customer;
   const numRating = Math.min(5, Math.max(1, parseInt(rating, 10) || 0));
   const cleanComment = String(comment || '').trim();
-  if (!cleanName || numRating < 1 || !cleanComment) {
-    return res.status(400).json({ error: 'Name, rating (1-5), and review comment are required.' });
+  if (numRating < 1 || !cleanComment) {
+    return res.status(400).json({ error: 'Rating (1-5) and review comment are required.' });
   }
-  const db = await loadDB();
+  const db = req.db;
   const product = (db.products || []).find((p) => p.id === req.params.id && p.active !== false);
   if (!product) {
     return res.status(404).json({ error: 'Product not found.' });
   }
+
+  const userPhone = normalizePhone(user.phone);
+  const userEmail = (user.email || '').toLowerCase();
+  const hasPurchased = (db.orders || []).some((o) => {
+    if (o.status === 'Cancelled') return false;
+    const ownerMatch =
+      (o.userId && o.userId === user.id) ||
+      (userPhone.length === 10 && normalizePhone(o.phone) === userPhone) ||
+      (userEmail && o.customerEmail && o.customerEmail.toLowerCase() === userEmail);
+    if (!ownerMatch) return false;
+    return (o.items || []).some((it) => it.productId === product.id);
+  });
+
+  if (!hasPurchased) {
+    return res.status(403).json({
+      error: 'Only verified customers who have purchased this product can leave feedback.',
+    });
+  }
+
   const review = {
     id: `rev-${Date.now()}`,
-    authorName: cleanName,
+    userId: user.id,
+    authorName: user.name || 'Customer',
+    authorPhone: user.phone || '',
+    authorEmail: user.email || '',
+    verifiedPurchase: true,
     rating: numRating,
     comment: cleanComment.slice(0, 500),
     createdAt: new Date().toISOString(),
@@ -1222,6 +1245,15 @@ app.post('/api/products/:id/reviews', async (req, res) => {
   product.reviews = [review, ...(Array.isArray(product.reviews) ? product.reviews : [])].slice(0, 50);
   await saveDB(db);
   res.status(201).json({ product, review });
+});
+
+app.delete('/api/admin/products/:productId/reviews/:reviewId', requireAdmin, async (req, res) => {
+  const db = req.db;
+  const product = (db.products || []).find((p) => p.id === req.params.productId);
+  if (!product) return res.status(404).json({ error: 'Product not found.' });
+  product.reviews = (product.reviews || []).filter((r) => r.id !== req.params.reviewId);
+  await saveDB(db);
+  res.json({ ok: true, product });
 });
 
 app.delete('/api/admin/products/:id', requireAdmin, async (req, res) => {

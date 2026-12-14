@@ -36,6 +36,7 @@ import {
   Volume2,
   VolumeX,
   CheckCheck,
+  Star,
 } from 'lucide-react';
 import { apiFetch, formatINR, buildWhatsAppCustomerUpdateUrl, buildWhatsAppChatUrl } from '../utils/api';
 import InvoiceModal from './InvoiceModal';
@@ -771,12 +772,37 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
   const filteredOrders =
     orderFilter === 'All' ? orders : orders.filter((o) => o.status === orderFilter);
 
+  const allReviews = products
+    .flatMap((p) =>
+      (Array.isArray(p.reviews) ? p.reviews : []).map((r) => ({
+        ...r,
+        productId: p.id,
+        productName: p.name,
+        productImage: p.image,
+      }))
+    )
+    .sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+
+  const handleDeleteReview = async (productId, reviewId) => {
+    if (!window.confirm('Delete this customer review?')) return;
+    try {
+      await apiFetch(`/api/admin/products/${productId}/reviews/${reviewId}`, {
+        method: 'DELETE',
+      });
+      showToast('Review deleted.');
+      await Promise.all([loadAllAdminData(), onStoreMutated()]);
+    } catch (err) {
+      showToast(err.message);
+    }
+  };
+
   const navItems = [
     { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'products', label: `Products (${products.length})`, icon: Package },
     { id: 'orders', label: `Orders (${orders.length})`, icon: ShoppingCart },
     { id: 'suppliers', label: `Suppliers & PO (${purchaseOrders.length})`, icon: Truck },
     { id: 'customers', label: `Customers (${customers.length})`, icon: Users },
+    { id: 'reviews', label: `Feedback (${allReviews.length})`, icon: Star },
     { id: 'quotes', label: `Booklist Quotes (${quotes.length})`, icon: ClipboardList },
     { id: 'coupons', label: `Coupons (${coupons.length})`, icon: TicketPercent },
     { id: 'categories', label: 'Categories', icon: Tags },
@@ -1842,6 +1868,79 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
                         </button>
                       </div>
                     </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* CUSTOMER FEEDBACK / REVIEWS TAB */}
+        {tab === 'reviews' && (
+          <div className="space-y-5">
+            <div>
+              <h1 className="font-display text-2xl font-bold text-[#1E3A5F]">
+                Verified Customer Feedback ({allReviews.length})
+              </h1>
+              <p className="text-sm text-[#6B7280]">
+                Only signed-in customers who purchased a product can submit feedback. View who
+                reviewed each item or delete inappropriate reviews.
+              </p>
+            </div>
+
+            {allReviews.length === 0 ? (
+              <div className="rounded-2xl border border-[#EAE2D6] bg-white p-10 text-center text-sm text-[#6B7280]">
+                No customer feedback submitted yet.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {allReviews.map((r) => (
+                  <div
+                    key={`${r.productId}-${r.id}`}
+                    className="flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-[#EAE2D6] bg-white p-4 shadow-2xs"
+                  >
+                    <div className="flex items-start gap-3 min-w-0 flex-1">
+                      {r.productImage && (
+                        <img
+                          src={r.productImage}
+                          alt={r.productName}
+                          className="h-12 w-12 shrink-0 rounded-xl border border-[#EFE8DC] object-cover"
+                        />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-[#1E3A5F]">{r.productName}</span>
+                          <span className="text-xs font-bold text-amber-600">
+                            {'★'.repeat(r.rating)} ({r.rating}/5)
+                          </span>
+                          {r.verifiedPurchase && (
+                            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                              Verified Buyer
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-1 text-sm text-[#1F242D]">{r.comment}</p>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-[#6B7280]">
+                          <span>
+                            By <strong className="text-[#1E3A5F]">{r.authorName}</strong>
+                          </span>
+                          {r.authorPhone && <span>• {r.authorPhone}</span>}
+                          {r.authorEmail && <span>• {r.authorEmail}</span>}
+                          {r.createdAt && (
+                            <span>• {new Date(r.createdAt).toLocaleString('en-IN')}</span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteReview(r.productId, r.id)}
+                      className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete
+                    </button>
                   </div>
                 ))}
               </div>
