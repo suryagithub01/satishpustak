@@ -376,10 +376,15 @@ export default function Storefront({
                   >
                     <img
                       src={product.image}
-                      alt={product.name}
+                      alt={product.imageAlt || product.name}
                       loading="lazy"
                       className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
                     />
+                    {Array.isArray(product.images) && product.images.filter((im) => im?.url).length > 1 && (
+                      <span className="absolute bottom-2 left-2 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-semibold text-white">
+                        {product.images.filter((im) => im?.url).length} Photos
+                      </span>
+                    )}
                     <div className="absolute left-2 top-2 sm:left-3 sm:top-3 flex flex-col gap-1">
                       {product.badge && (
                         <span className="rounded-full bg-[#D96B27] px-2 py-0.5 text-[10px] sm:text-[11px] font-bold text-white shadow-xs">

@@ -329,6 +329,25 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
   };
 
   // Product modal handlers
+  const PHOTO_SLOTS = [
+    { label: 'Front Photo *', key: 0, required: true },
+    { label: 'Back Photo (Optional)', key: 1, required: false },
+    { label: 'Photo 3 (Optional)', key: 2, required: false },
+    { label: 'Photo 4 (Optional)', key: 3, required: false },
+  ];
+
+  const buildImageSlots = (p = {}) => {
+    const existing = Array.isArray(p.images) ? p.images : [];
+    return PHOTO_SLOTS.map((slot, idx) => {
+      const found = existing[idx] || {};
+      return {
+        label: slot.label,
+        url: idx === 0 ? found.url || p.image || '' : found.url || '',
+        alt: idx === 0 ? found.alt || p.imageAlt || '' : found.alt || '',
+      };
+    });
+  };
+
   const openNewProduct = () => {
     setProductForm({
       name: '',
@@ -338,6 +357,8 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
       mrp: '',
       stock: 20,
       image: '/images/products/notebooks-set.jpg',
+      imageAlt: '',
+      images: buildImageSlots({ image: '/images/products/notebooks-set.jpg' }),
       featured: false,
       badge: '',
       description: '',
@@ -352,20 +373,29 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
   const openEditProduct = (p) => {
     setProductForm({
       ...p,
+      images: buildImageSlots(p),
       highlights: Array.isArray(p.highlights) ? p.highlights.join('\n') : p.highlights || '',
     });
     setEditingProduct(p);
   };
 
-  const handleImageUpload = async (e) => {
+  const handleImageUpload = async (e, slotIdx = 0) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setUploadingImg(true);
+    setUploadingImg(slotIdx);
     try {
       const fd = new FormData();
       fd.append('image', file);
       const data = await apiFetch('/api/admin/upload', { method: 'POST', body: fd });
-      setProductForm((prev) => ({ ...prev, image: data.url }));
+      setProductForm((prev) => {
+        const nextImages = buildImageSlots(prev);
+        nextImages[slotIdx] = { ...nextImages[slotIdx], url: data.url };
+        return {
+          ...prev,
+          ...(slotIdx === 0 ? { image: data.url } : {}),
+          images: nextImages,
+        };
+      });
       showToast('Image uploaded!');
     } catch (err) {
       showToast(`Upload error: ${err.message}`);
@@ -2802,36 +2832,103 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
                   />
                 </div>
 
-                {/* Image Upload + URL */}
-                <div className="sm:col-span-2">
-                  <label className="mb-1 block text-xs font-semibold text-[#374151]">
-                    Product Image (Upload Photo or Paste URL)
-                  </label>
-                  <div className="flex flex-wrap items-center gap-3">
-                    {productForm.image && (
-                      <img
-                        src={productForm.image}
-                        alt="Preview"
-                        className="h-14 w-14 rounded-xl object-cover border border-[#EAE2D6]"
-                      />
-                    )}
-                    <input
-                      type="text"
-                      value={productForm.image || ''}
-                      onChange={(e) => setProductForm({ ...productForm, image: e.target.value })}
-                      className="flex-1 rounded-xl border border-[#E2D9CB] px-3.5 py-2 text-sm"
-                    />
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-[#FAF7F2] border border-[#E2D9CB] px-3.5 py-2 text-xs font-semibold text-[#1E3A5F] hover:bg-[#EFE8DC]">
-                      <Upload className="h-3.5 w-3.5" />
-                      {uploadingImg ? 'Uploading...' : 'Upload'}
-                      <input
-                        type="file"
-                        accept="image/*"
-                        onChange={handleImageUpload}
-                        className="hidden"
-                      />
-                    </label>
+                {/* Multi-Photo Upload + Alt Text (Front, Back, Photo 3 & 4 Optional) */}
+                <div className="sm:col-span-2 space-y-2.5 rounded-xl border border-[#EFE8DC] bg-[#FAF7F2]/60 p-3.5">
+                  <div>
+                    <div className="text-xs font-bold uppercase tracking-wider text-[#1E3A5F]">
+                      Product Photos &amp; SEO Alt Text
+                    </div>
+                    <p className="text-[11px] text-[#6B7280]">
+                      Add Front Photo, optional Back Photo, and optional Photo 3 &amp; Photo 4 with
+                      descriptive alt text for Google Image Search.
+                    </p>
                   </div>
+
+                  {buildImageSlots(productForm).map((slot, idx) => (
+                    <div
+                      key={idx}
+                      className="rounded-xl border border-[#E2D9CB] bg-white p-3 space-y-2"
+                    >
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-[#1E3A5F]">{slot.label}</span>
+                        {idx > 0 && slot.url && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setProductForm((prev) => {
+                                const nextImages = buildImageSlots(prev);
+                                nextImages[idx] = { ...nextImages[idx], url: '', alt: '' };
+                                return { ...prev, images: nextImages };
+                              })
+                            }
+                            className="text-[11px] font-semibold text-rose-600 hover:underline"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        {slot.url && (
+                          <img
+                            src={slot.url}
+                            alt={slot.alt || slot.label}
+                            className="h-12 w-12 shrink-0 rounded-lg border border-[#EAE2D6] object-cover"
+                          />
+                        )}
+                        <input
+                          type="text"
+                          required={idx === 0}
+                          value={slot.url}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setProductForm((prev) => {
+                              const nextImages = buildImageSlots(prev);
+                              nextImages[idx] = { ...nextImages[idx], url: val };
+                              return {
+                                ...prev,
+                                ...(idx === 0 ? { image: val } : {}),
+                                images: nextImages,
+                              };
+                            });
+                          }}
+                          placeholder="Paste image URL or click Upload"
+                          className="min-w-[180px] flex-1 rounded-xl border border-[#E2D9CB] px-3 py-1.5 text-xs"
+                        />
+                        <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#E2D9CB] bg-[#FAF7F2] px-3 py-1.5 text-xs font-semibold text-[#1E3A5F] hover:bg-[#EFE8DC]">
+                          <Upload className="h-3.5 w-3.5" />
+                          {uploadingImg === idx ? 'Uploading...' : 'Upload'}
+                          <input
+                            type="file"
+                            accept="image/*"
+                            onChange={(e) => handleImageUpload(e, idx)}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
+
+                      <input
+                        type="text"
+                        value={slot.alt}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setProductForm((prev) => {
+                            const nextImages = buildImageSlots(prev);
+                            nextImages[idx] = { ...nextImages[idx], alt: val };
+                            return {
+                              ...prev,
+                              ...(idx === 0 ? { imageAlt: val } : {}),
+                              images: nextImages,
+                            };
+                          });
+                        }}
+                        placeholder={`Alt text for SEO (e.g. ${productForm.name || 'Product'} - ${
+                          idx === 0 ? 'Front view' : idx === 1 ? 'Back view' : `View ${idx + 1}`
+                        })`}
+                        className="w-full rounded-xl border border-[#E2D9CB] bg-[#FAF7F2]/50 px-3 py-1.5 text-xs"
+                      />
+                    </div>
+                  ))}
                 </div>
 
                 <div className="sm:col-span-2">

@@ -1066,6 +1066,19 @@ app.post('/api/admin/products/seed-empty', requireAdmin, async (req, res) => {
   res.json({ addedCount: toAdd.length, products: db.products });
 });
 
+const PHOTO_LABELS = ['Front Photo', 'Back Photo', 'Photo 3', 'Photo 4'];
+
+function normalizeProductImages(rawImages, fallbackUrl = '', fallbackAlt = '') {
+  const arr = Array.isArray(rawImages) ? rawImages.slice(0, 4) : [];
+  const normalized = PHOTO_LABELS.map((label, idx) => {
+    const item = arr[idx] || {};
+    const url = idx === 0 ? String(item.url || fallbackUrl || '').trim() : String(item.url || '').trim();
+    const alt = idx === 0 ? String(item.alt || fallbackAlt || '').trim() : String(item.alt || '').trim();
+    return { label: item.label || label, url, alt };
+  });
+  return normalized.filter((img, idx) => idx === 0 || Boolean(img.url));
+}
+
 app.post('/api/admin/products', requireAdmin, async (req, res) => {
   const db = req.db;
   const {
@@ -1076,6 +1089,8 @@ app.post('/api/admin/products', requireAdmin, async (req, res) => {
     mrp,
     stock,
     image,
+    imageAlt,
+    images,
     featured,
     badge,
     description,
@@ -1089,6 +1104,14 @@ app.post('/api/admin/products', requireAdmin, async (req, res) => {
     return res.status(400).json({ error: 'Product name, category, and valid price are required.' });
   }
 
+  const normalizedImages = normalizeProductImages(
+    images,
+    image?.trim() || '/images/products/notebooks-set.jpg',
+    imageAlt?.trim() || ''
+  );
+  const primaryUrl = normalizedImages[0]?.url || image?.trim() || '/images/products/notebooks-set.jpg';
+  const primaryAlt = normalizedImages[0]?.alt || (imageAlt || '').trim();
+
   const product = {
     id: `prod-${Date.now()}`,
     name: name.trim(),
@@ -1097,7 +1120,9 @@ app.post('/api/admin/products', requireAdmin, async (req, res) => {
     price: Number(price),
     mrp: Number(mrp) || Number(price),
     stock: Math.max(0, parseInt(stock, 10) || 0),
-    image: image?.trim() || '/images/products/notebooks-set.jpg',
+    image: primaryUrl,
+    imageAlt: primaryAlt,
+    images: normalizedImages,
     featured: Boolean(featured),
     badge: (badge || '').trim(),
     description: (description || '').trim(),
@@ -1135,6 +1160,20 @@ app.put('/api/admin/products/:id', requireAdmin, async (req, res) => {
             .filter(Boolean)
       : prev.highlights;
 
+  const normalizedImages =
+    body.images !== undefined
+      ? normalizeProductImages(
+          body.images,
+          body.image !== undefined ? String(body.image).trim() : prev.image,
+          body.imageAlt !== undefined ? String(body.imageAlt).trim() : prev.imageAlt || ''
+        )
+      : prev.images;
+
+  const primaryImage =
+    normalizedImages?.[0]?.url || (body.image !== undefined ? String(body.image).trim() : prev.image);
+  const primaryAlt =
+    normalizedImages?.[0]?.alt ?? (body.imageAlt !== undefined ? String(body.imageAlt).trim() : prev.imageAlt || '');
+
   db.products[idx] = {
     ...prev,
     name: body.name !== undefined ? String(body.name).trim() : prev.name,
@@ -1143,7 +1182,9 @@ app.put('/api/admin/products/:id', requireAdmin, async (req, res) => {
     price: body.price !== undefined ? Number(body.price) : prev.price,
     mrp: body.mrp !== undefined ? Number(body.mrp) : prev.mrp,
     stock: body.stock !== undefined ? Math.max(0, parseInt(body.stock, 10) || 0) : prev.stock,
-    image: body.image !== undefined ? String(body.image).trim() : prev.image,
+    image: primaryImage,
+    imageAlt: primaryAlt,
+    ...(normalizedImages ? { images: normalizedImages } : {}),
     featured: body.featured !== undefined ? Boolean(body.featured) : prev.featured,
     badge: body.badge !== undefined ? String(body.badge).trim() : prev.badge,
     description: body.description !== undefined ? String(body.description).trim() : prev.description,
@@ -2033,12 +2074,17 @@ async function renderSeoHtml(req, res) {
         reviews.length > 0
           ? Number((reviews.reduce((s, r) => s + (Number(r.rating) || 5), 0) / reviews.length).toFixed(1))
           : 0;
+      const galleryUrls = (Array.isArray(product.images) ? product.images : [])
+        .map((im) => im?.url)
+        .filter(Boolean)
+        .map((u) => (u.startsWith('http') ? u : `${baseUrl}${u}`));
+      const productImages = galleryUrls.length > 0 ? galleryUrls : [ogImage];
       jsonLdBlocks.push({
         '@context': 'https://schema.org',
         '@type': 'Product',
         name: product.name,
         description,
-        image: ogImage,
+        image: productImages.length === 1 ? productImages[0] : productImages,
         sku: product.sku || product.id,
         category: cat?.name || 'Stationery & Books',
         brand: { '@type': 'Brand', name: shopName },

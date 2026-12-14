@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, ShoppingBag, MessageCircle, Check, Minus, Plus, PackageCheck, Star } from 'lucide-react';
 import { apiFetch, formatINR, buildWhatsAppProductUrl } from '../utils/api';
 
@@ -11,11 +11,36 @@ export default function ProductModal({
   onProductUpdated,
 }) {
   const [qty, setQty] = useState(1);
+  const [activePhotoIdx, setActivePhotoIdx] = useState(0);
   const [reviewForm, setReviewForm] = useState({ authorName: '', rating: 5, comment: '' });
   const [submittingReview, setSubmittingReview] = useState(false);
   const [reviewMsg, setReviewMsg] = useState('');
 
+  useEffect(() => {
+    setActivePhotoIdx(0);
+    setQty(1);
+  }, [product?.id]);
+
   if (!product) return null;
+
+  const gallery = (() => {
+    const list = (Array.isArray(product.images) ? product.images : []).filter((im) => im?.url);
+    if (list.length > 0) {
+      return list.map((im, idx) => ({
+        label: im.label || (idx === 0 ? 'Front Photo' : idx === 1 ? 'Back Photo' : `Photo ${idx + 1}`),
+        url: im.url,
+        alt: im.alt || `${product.name}${idx === 1 ? ' - Back view' : ''}`,
+      }));
+    }
+    return [
+      {
+        label: 'Front Photo',
+        url: product.image,
+        alt: product.imageAlt || product.name,
+      },
+    ];
+  })();
+  const activePhoto = gallery[activePhotoIdx] || gallery[0];
 
   const reviews = Array.isArray(product.reviews) ? product.reviews : [];
   const avgRating =
@@ -71,17 +96,44 @@ export default function ProductModal({
           <X className="h-5 w-5" />
         </button>
 
-        {/* Image */}
-        <div className="relative bg-[#FAF7F2] p-6 flex items-center justify-center">
-          <img
-            src={product.image}
-            alt={product.name}
-            className="aspect-square w-full rounded-xl object-cover shadow-xs"
-          />
-          {product.badge && (
-            <span className="absolute left-8 top-8 rounded-full bg-[#D96B27] px-3 py-1 text-xs font-semibold text-white shadow-sm">
-              {product.badge}
-            </span>
+        {/* Image Gallery */}
+        <div className="relative bg-[#FAF7F2] p-6 flex flex-col items-center justify-center gap-3">
+          <div className="relative w-full">
+            <img
+              src={activePhoto.url}
+              alt={activePhoto.alt}
+              className="aspect-square w-full rounded-xl object-cover shadow-xs"
+            />
+            {product.badge && (
+              <span className="absolute left-3 top-3 rounded-full bg-[#D96B27] px-3 py-1 text-xs font-semibold text-white shadow-sm">
+                {product.badge}
+              </span>
+            )}
+            {gallery.length > 1 && (
+              <span className="absolute bottom-3 left-3 rounded-full bg-black/60 px-2.5 py-0.5 text-[11px] font-semibold text-white">
+                {activePhoto.label}
+              </span>
+            )}
+          </div>
+
+          {gallery.length > 1 && (
+            <div className="flex w-full items-center gap-2 overflow-x-auto pb-1">
+              {gallery.map((img, idx) => (
+                <button
+                  type="button"
+                  key={idx}
+                  onClick={() => setActivePhotoIdx(idx)}
+                  className={`relative h-14 w-14 shrink-0 overflow-hidden rounded-lg border-2 transition ${
+                    activePhotoIdx === idx
+                      ? 'border-[#1E3A5F] shadow-xs'
+                      : 'border-transparent opacity-70 hover:opacity-100'
+                  }`}
+                  title={img.label}
+                >
+                  <img src={img.url} alt={img.alt} className="h-full w-full object-cover" />
+                </button>
+              ))}
+            </div>
           )}
         </div>
 
