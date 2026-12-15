@@ -106,6 +106,7 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
   const [newPassword, setNewPassword] = useState('');
   const [testingEmail, setTestingEmail] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [savingProduct, setSavingProduct] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(() => localStorage.getItem('spb_admin_sound') !== 'false');
   const [bellOpen, setBellOpen] = useState(false);
   const [notifications, setNotifications] = useState([]);
@@ -180,8 +181,8 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
     setTimeout(() => setToast(''), 3000);
   };
 
-  const loadAllAdminData = async () => {
-    setLoading(true);
+  const loadAllAdminData = async ({ silent = false } = {}) => {
+    if (!silent && !dashboard) setLoading(true);
     try {
       const data = await apiFetch('/api/admin/bootstrap');
       setDashboard(data.dashboard);
@@ -424,36 +425,46 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
 
   const handleSaveProduct = async (e) => {
     e.preventDefault();
+    setSavingProduct(true);
     try {
       if (editingProduct === 'new') {
-        await apiFetch('/api/admin/products', {
+        const res = await apiFetch('/api/admin/products', {
           method: 'POST',
           body: JSON.stringify(productForm),
         });
+        if (res?.product) {
+          setProducts((prev) => [res.product, ...prev]);
+        }
         showToast('Product added!');
       } else {
-        await apiFetch(`/api/admin/products/${editingProduct.id}`, {
+        const res = await apiFetch(`/api/admin/products/${editingProduct.id}`, {
           method: 'PUT',
           body: JSON.stringify(productForm),
         });
+        if (res?.product) {
+          setProducts((prev) => prev.map((p) => (p.id === res.product.id ? res.product : p)));
+        }
         showToast('Product updated!');
       }
       setEditingProduct(null);
-      await loadAllAdminData();
       onStoreMutated();
     } catch (err) {
       showToast(err.message);
+    } finally {
+      setSavingProduct(false);
     }
   };
 
   const handleDeleteProduct = async (id) => {
     if (!window.confirm('Delete this product permanently?')) return;
+    const prevProducts = products;
+    setProducts((curr) => curr.filter((p) => p.id !== id));
     try {
       await apiFetch(`/api/admin/products/${id}`, { method: 'DELETE' });
       showToast('Product deleted.');
-      await loadAllAdminData();
       onStoreMutated();
     } catch (err) {
+      setProducts(prevProducts);
       showToast(err.message);
     }
   };
@@ -536,13 +547,15 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
     e.preventDefault();
     if (!newCategoryName.trim()) return;
     try {
-      await apiFetch('/api/admin/categories', {
+      const res = await apiFetch('/api/admin/categories', {
         method: 'POST',
         body: JSON.stringify({ name: newCategoryName.trim(), icon: 'Tag' }),
       });
+      if (res?.category) {
+        setCategories((prev) => [...prev, res.category]);
+      }
       setNewCategoryName('');
       showToast('Category added!');
-      await loadAllAdminData();
       onStoreMutated();
     } catch (err) {
       showToast(err.message);
@@ -550,12 +563,14 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
   };
 
   const handleDeleteCategory = async (id) => {
+    const prevCats = categories;
+    setCategories((curr) => curr.filter((c) => c.id !== id));
     try {
       await apiFetch(`/api/admin/categories/${id}`, { method: 'DELETE' });
       showToast('Category deleted.');
-      await loadAllAdminData();
       onStoreMutated();
     } catch (err) {
+      setCategories(prevCats);
       showToast(err.message);
     }
   };
@@ -563,59 +578,69 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
   const handleAddCoupon = async (e) => {
     e.preventDefault();
     try {
-      await apiFetch('/api/admin/coupons', {
+      const res = await apiFetch('/api/admin/coupons', {
         method: 'POST',
         body: JSON.stringify(couponForm),
       });
+      if (res?.coupon) {
+        setCoupons((prev) => [res.coupon, ...prev]);
+      }
       setCouponForm({ code: '', type: 'flat', value: '', minOrder: 299, description: '' });
       showToast('Coupon created!');
-      await loadAllAdminData();
     } catch (err) {
       showToast(err.message);
     }
   };
 
   const handleToggleCoupon = async (c) => {
+    const prevCoupons = coupons;
+    setCoupons((curr) => curr.map((item) => (item.id === c.id ? { ...item, active: !c.active } : item)));
     try {
       await apiFetch(`/api/admin/coupons/${c.id}`, {
         method: 'PATCH',
         body: JSON.stringify({ active: !c.active }),
       });
-      await loadAllAdminData();
     } catch (err) {
+      setCoupons(prevCoupons);
       showToast(err.message);
     }
   };
 
   const handleDeleteCoupon = async (id) => {
+    const prevCoupons = coupons;
+    setCoupons((curr) => curr.filter((c) => c.id !== id));
     try {
       await apiFetch(`/api/admin/coupons/${id}`, { method: 'DELETE' });
       showToast('Coupon deleted.');
-      await loadAllAdminData();
     } catch (err) {
+      setCoupons(prevCoupons);
       showToast(err.message);
     }
   };
 
   const handleUpdateQuoteStatus = async (id, status) => {
+    const prevQuotes = quotes;
+    setQuotes((curr) => curr.map((q) => (q.id === id ? { ...q, status } : q)));
     try {
       await apiFetch(`/api/admin/booklist-quotes/${id}/status`, {
         method: 'PATCH',
         body: JSON.stringify({ status }),
       });
       showToast(`Quote marked as ${status}`);
-      await loadAllAdminData();
     } catch (err) {
+      setQuotes(prevQuotes);
       showToast(err.message);
     }
   };
 
   const handleDeleteQuote = async (id) => {
+    const prevQuotes = quotes;
+    setQuotes((curr) => curr.filter((q) => q.id !== id));
     try {
       await apiFetch(`/api/admin/booklist-quotes/${id}`, { method: 'DELETE' });
       showToast('Quote removed.');
-      await loadAllAdminData();
     } catch (err) {
+      setQuotes(prevQuotes);
       showToast(err.message);
     }
   };
@@ -785,13 +810,22 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
 
   const handleDeleteReview = async (productId, reviewId) => {
     if (!window.confirm('Delete this customer review?')) return;
+    const prevProducts = products;
+    setProducts((curr) =>
+      curr.map((p) =>
+        p.id === productId
+          ? { ...p, reviews: (p.reviews || []).filter((r) => r.id !== reviewId) }
+          : p
+      )
+    );
     try {
       await apiFetch(`/api/admin/products/${productId}/reviews/${reviewId}`, {
         method: 'DELETE',
       });
       showToast('Review deleted.');
-      await Promise.all([loadAllAdminData(), onStoreMutated()]);
+      onStoreMutated();
     } catch (err) {
+      setProducts(prevProducts);
       showToast(err.message);
     }
   };
@@ -3110,9 +3144,10 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
                 </button>
                 <button
                   type="submit"
-                  className="rounded-full bg-[#1E3A5F] px-6 py-2 text-sm font-semibold text-white hover:bg-[#162C49]"
+                  disabled={savingProduct}
+                  className="rounded-full bg-[#1E3A5F] px-6 py-2 text-sm font-semibold text-white hover:bg-[#162C49] disabled:opacity-60"
                 >
-                  Save Product
+                  {savingProduct ? 'Saving...' : 'Save Product'}
                 </button>
               </div>
             </form>
