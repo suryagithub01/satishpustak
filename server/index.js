@@ -44,15 +44,82 @@ app.use(
   })
 );
 
+app.set('trust proxy', 1);
+
 app.use((_req, res, next) => {
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   res.setHeader(
     'Content-Security-Policy',
     "default-src 'self'; script-src 'self' 'unsafe-inline' https://checkout.razorpay.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.public.blob.vercel-storage.com https://*.openstreetmap.org https://www.google-analytics.com https://www.googletagmanager.com; frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://www.openstreetmap.org https://maps.google.com https://www.google.com; connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com https://checkout.razorpay.com https://www.google-analytics.com https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com;"
   );
   next();
+});
+
+// Sliding-window in-memory rate limiter (per IP + optional key)
+const rateLimitBuckets = new Map();
+function createRateLimiter({ windowMs, max, keyPrefix, keyFn }) {
+  return (req, res, next) => {
+    const now = Date.now();
+    const ip = String(req.ip || req.socket?.remoteAddress || 'unknown');
+    const extra = keyFn ? String(keyFn(req) || '') : '';
+    const key = `${keyPrefix}:${ip}${extra ? `:${extra}` : ''}`;
+
+    // Periodic cleanup when map grows large
+    if (rateLimitBuckets.size > 5000) {
+      for (const [k, stamps] of rateLimitBuckets.entries()) {
+        const fresh = stamps.filter((t) => now - t < windowMs);
+        if (fresh.length === 0) rateLimitBuckets.delete(k);
+        else rateLimitBuckets.set(k, fresh);
+      }
+    }
+
+    const recent = (rateLimitBuckets.get(key) || []).filter((t) => now - t < windowMs);
+    if (recent.length >= max) {
+      const retrySec = Math.max(1, Math.ceil((windowMs - (now - recent[0])) / 1000));
+      res.setHeader('Retry-After', String(retrySec));
+      return res.status(429).json({
+        error: `Too many requests. Please wait ${retrySec}s and try again.`,
+      });
+    }
+    recent.push(now);
+    rateLimitBuckets.set(key, recent);
+    next();
+  };
+}
+
+const loginRateLimit = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  keyPrefix: 'login',
+});
+const adminLoginRateLimit = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 8,
+  keyPrefix: 'admin-login',
+});
+const otpRequestRateLimit = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 5,
+  keyPrefix: 'otp-req',
+});
+const otpVerifyRateLimit = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  keyPrefix: 'otp-verify',
+});
+const trackRateLimit = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 25,
+  keyPrefix: 'track',
+});
+const quoteRateLimit = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 10,
+  keyPrefix: 'quote',
 });
 app.use(express.json({ limit: '5mb' }));
 app.use('/uploads', express.static(UPLOADS_DIR));
@@ -78,24 +145,37 @@ const upload = multer({
   },
 });
 
-// Simple HMAC token auth for Admin & Customers
-function signToken(username, secret, role = 'admin', userId = null) {
+// HMAC token auth with tokenVersion revocation for Admin & Customers
+function signToken(username, secret, role = 'admin', userId = null, tokenVersion = 1) {
   const payload = Buffer.from(
-    JSON.stringify({ u: username, role, userId, exp: Date.now() + 7 * 24 * 60 * 60 * 1000 })
+    JSON.stringify({
+      u: username,
+      role,
+      userId,
+      tv: tokenVersion,
+      exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
+    })
   ).toString('base64url');
   const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
   return `${payload}.${sig}`;
 }
 
 function verifyToken(token, secret) {
-  if (!token || !token.includes('.')) return null;
-  const [payload, sig] = token.split('.');
-  const expected = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
-  if (sig.length !== expected.length) return null;
-  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
-  const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-  if (!decoded.exp || decoded.exp < Date.now()) return null;
-  return decoded;
+  try {
+    if (!token || !token.includes('.')) return null;
+    const [payload, sig] = token.split('.');
+    if (!payload || !sig) return null;
+    const expected = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
+    const sigBuf = Buffer.from(sig);
+    const expBuf = Buffer.from(expected);
+    if (sigBuf.length !== expBuf.length) return null;
+    if (!crypto.timingSafeEqual(sigBuf, expBuf)) return null;
+    const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+    if (!decoded.exp || decoded.exp < Date.now()) return null;
+    return decoded;
+  } catch {
+    return null;
+  }
 }
 
 async function requireAdmin(req, res, next) {
@@ -104,7 +184,8 @@ async function requireAdmin(req, res, next) {
     const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
     const db = await loadDB();
     const decoded = verifyToken(token, db.admin.secret);
-    if (!decoded || decoded.role !== 'admin') {
+    const expectedTv = db.admin.tokenVersion || 1;
+    if (!decoded || decoded.role !== 'admin' || (decoded.tv && decoded.tv !== expectedTv)) {
       return res.status(401).json({ error: 'Unauthorized. Please log in as admin.' });
     }
     req.adminUser = decoded.u;
@@ -120,7 +201,11 @@ function getOptionalCustomer(req, db) {
   const token = auth.startsWith('Bearer ') ? auth.slice(7) : '';
   const decoded = verifyToken(token, db.admin.secret);
   if (!decoded || decoded.role !== 'customer' || !decoded.userId) return null;
-  return (db.users || []).find((u) => u.id === decoded.userId) || null;
+  const user = (db.users || []).find((u) => u.id === decoded.userId) || null;
+  if (!user) return null;
+  const expectedTv = user.tokenVersion || 1;
+  if (decoded.tv && decoded.tv !== expectedTv) return null;
+  return user;
 }
 
 async function requireCustomer(req, res, next) {
@@ -170,7 +255,37 @@ function addUserActivity(user, title, detail = '', emailPreviewUrl = '') {
 }
 
 function generateOtp() {
-  return String(Math.floor(100000 + Math.random() * 900000));
+  return String(crypto.randomInt(100000, 1000000));
+}
+
+function hashOtp(code, secret) {
+  return crypto.createHmac('sha256', secret).update(String(code || '').trim()).digest('hex');
+}
+
+function verifyOtpHash(code, storedHash, secret) {
+  if (!code || !storedHash || !/^[0-9a-f]+$/i.test(storedHash)) return false;
+  const candidate = hashOtp(code, secret);
+  const a = Buffer.from(candidate, 'hex');
+  const b = Buffer.from(storedHash, 'hex');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+const SECRET_MASK = '••••••••';
+function sanitizeAdminSettings(settings = {}) {
+  return {
+    ...settings,
+    smtpPass: settings.smtpPass ? SECRET_MASK : '',
+    razorpayKeySecret: settings.razorpayKeySecret ? SECRET_MASK : '',
+  };
+}
+
+function safeEmailResponse(resObj) {
+  if (!resObj || typeof resObj !== 'object') return resObj;
+  if (process.env.VERCEL || process.env.NODE_ENV === 'production') {
+    const { previewUrl, ...rest } = resObj;
+    return rest;
+  }
+  return resObj;
 }
 
 function normalizePhone(phone) {
@@ -347,7 +462,7 @@ app.post('/api/coupons/validate', async (req, res) => {
   res.json({ coupon: result.coupon, discount: result.discount });
 });
 
-app.post('/api/booklist-quotes', upload.single('photo'), async (req, res) => {
+app.post('/api/booklist-quotes', quoteRateLimit, upload.single('photo'), async (req, res) => {
   const { customerName, phone, schoolOrClass, notes } = req.body || {};
   const cleanP = normalizePhone(phone);
   if (!customerName?.trim() || cleanP.length !== 10) {
@@ -685,7 +800,7 @@ app.post('/api/orders', async (req, res) => {
   });
 });
 
-app.get('/api/orders/track/:orderNumber', async (req, res) => {
+app.get('/api/orders/track/:orderNumber', trackRateLimit, async (req, res) => {
   const db = await loadDB();
   const query = String(req.params.orderNumber || '').trim().toUpperCase();
   const contact = String(req.query.contact || '').trim();
@@ -714,7 +829,7 @@ app.get('/api/orders/track/:orderNumber', async (req, res) => {
 // CUSTOMER AUTH & ACCOUNT ENDPOINTS
 // ==========================================
 
-app.post('/api/auth/signup', async (req, res) => {
+app.post('/api/auth/signup', otpRequestRateLimit, async (req, res) => {
   const { name, phone, email, password } = req.body || {};
   const cleanP = normalizePhone(phone);
   if (!name?.trim() || cleanP.length !== 10 || String(password || '').trim().length < 8) {
@@ -731,13 +846,18 @@ app.post('/api/auth/signup', async (req, res) => {
   if (exists) {
     return res.status(400).json({ error: 'An account with this phone or email already exists.' });
   }
+  const verificationOtp = generateOtp();
   const user = {
     id: `usr-${Date.now()}`,
     name: name.trim(),
     phone: cleanP,
     email: (email || '').trim().toLowerCase(),
     emailVerified: false,
-    verificationCode: generateOtp(),
+    verificationCode: hashOtp(verificationOtp, db.admin.secret),
+    verificationCodeExp: Date.now() + 10 * 60 * 1000,
+    verificationAttempts: 0,
+    otpLastSentAt: Date.now(),
+    tokenVersion: 1,
     passwordHash: hashPassword(String(password).trim()),
     address: '',
     city: '',
@@ -756,10 +876,10 @@ app.post('/api/auth/signup', async (req, res) => {
       customerName: user.name,
       badge: 'Email Verification',
       title: 'Verify Your Email Address',
-      highlightCode: user.verificationCode,
+      highlightCode: verificationOtp,
       details: [
         `Enter this 6-digit code in My Account to verify <strong>${user.email}</strong>.`,
-        `Phone registered: ${user.phone}`,
+        `This code expires in 10 minutes. Phone registered: ${user.phone}`,
       ],
       settings: db.settings,
     });
@@ -768,16 +888,20 @@ app.post('/api/auth/signup', async (req, res) => {
     user,
     'Account Created',
     `Signed up with ${user.phone}${user.email ? ` & ${user.email}` : ''}`,
-    verificationEmail?.previewUrl || ''
+    ''
   );
 
   db.users = [user, ...(db.users || [])];
   await saveDB(db);
-  const token = signToken(user.phone, db.admin.secret, 'customer', user.id);
-  res.status(201).json({ token, user: sanitizeUser(user), verificationEmail });
+  const token = signToken(user.phone, db.admin.secret, 'customer', user.id, user.tokenVersion);
+  res.status(201).json({
+    token,
+    user: sanitizeUser(user),
+    verificationEmail: safeEmailResponse(verificationEmail),
+  });
 });
 
-app.post('/api/auth/login', async (req, res) => {
+app.post('/api/auth/login', loginRateLimit, async (req, res) => {
   const { identifier, password } = req.body || {};
   const idStr = String(identifier || '').trim();
   const cleanP = normalizePhone(idStr);
@@ -804,13 +928,19 @@ app.post('/api/auth/login', async (req, res) => {
       settings: db.settings,
     });
   }
-  addUserActivity(user, 'Signed In', 'Successful account login', loginEmail?.previewUrl || '');
+  addUserActivity(user, 'Signed In', 'Successful account login', '');
   await saveDB(db);
-  const token = signToken(user.phone, db.admin.secret, 'customer', user.id);
-  res.json({ token, user: sanitizeUser(user), loginEmail });
+  const token = signToken(user.phone, db.admin.secret, 'customer', user.id, user.tokenVersion || 1);
+  res.json({ token, user: sanitizeUser(user), loginEmail: safeEmailResponse(loginEmail) });
 });
 
-app.post('/api/auth/forgot-password', async (req, res) => {
+app.post('/api/auth/logout', requireCustomer, async (req, res) => {
+  req.customer.tokenVersion = (req.customer.tokenVersion || 1) + 1;
+  await saveDB(req.db);
+  res.json({ ok: true });
+});
+
+app.post('/api/auth/forgot-password', otpRequestRateLimit, async (req, res) => {
   const { identifier } = req.body || {};
   const idStr = String(identifier || '').trim();
   if (!idStr) {
@@ -823,12 +953,21 @@ app.post('/api/auth/forgot-password', async (req, res) => {
       (cleanP.length === 10 && normalizePhone(u.phone) === cleanP) ||
       (u.email && u.email.toLowerCase() === idStr.toLowerCase())
   );
+  // Generic response prevents account enumeration
   if (!user || !user.email) {
-    return res.status(404).json({ error: 'No account with an email address was found for that phone/email.' });
+    return res.json({
+      ok: true,
+      message: 'If an account with a verified email exists, a 6-digit recovery code has been sent.',
+    });
+  }
+  if (user.otpLastSentAt && Date.now() - user.otpLastSentAt < 60 * 1000) {
+    return res.status(429).json({ error: 'Please wait 60 seconds before requesting another code.' });
   }
   const code = generateOtp();
-  user.resetCode = code;
-  user.resetCodeExp = Date.now() + 15 * 60 * 1000;
+  user.resetCode = hashOtp(code, db.admin.secret);
+  user.resetCodeExp = Date.now() + 10 * 60 * 1000;
+  user.resetAttempts = 0;
+  user.otpLastSentAt = Date.now();
   const emailRes = await sendActivityEmail({
     to: user.email,
     customerName: user.name,
@@ -837,18 +976,18 @@ app.post('/api/auth/forgot-password', async (req, res) => {
     highlightCode: code,
     details: [
       'Enter this 6-digit recovery code to set a new password.',
-      'This code expires in 15 minutes.',
+      'This code expires in 10 minutes.',
     ],
     settings: db.settings,
   });
-  addUserActivity(user, 'Password Reset Requested', `Recovery code sent to ${user.email}`, emailRes?.previewUrl || '');
+  addUserActivity(user, 'Password Reset Requested', `Recovery code sent to ${user.email}`, '');
   await saveDB(db);
   const [local, domain] = user.email.split('@');
   const maskedEmail = `${local.slice(0, 2)}***@${domain}`;
-  res.json({ ok: true, maskedEmail, emailRes });
+  res.json({ ok: true, maskedEmail, emailRes: safeEmailResponse(emailRes) });
 });
 
-app.post('/api/auth/reset-password', async (req, res) => {
+app.post('/api/auth/reset-password', otpVerifyRateLimit, async (req, res) => {
   const { identifier, code, newPassword } = req.body || {};
   const idStr = String(identifier || '').trim();
   const cleanPass = String(newPassword || '').trim();
@@ -864,30 +1003,53 @@ app.post('/api/auth/reset-password', async (req, res) => {
       (cleanP.length === 10 && normalizePhone(u.phone) === cleanP) ||
       (u.email && u.email.toLowerCase() === idStr.toLowerCase())
   );
-  if (!user || !user.resetCode || String(code).trim() !== String(user.resetCode)) {
-    return res.status(400).json({ error: 'Invalid recovery code.' });
+  if (!user || !user.resetCode || !user.resetCodeExp || user.resetCodeExp < Date.now()) {
+    return res.status(400).json({ error: 'Invalid or expired recovery code. Please request a new one.' });
   }
-  if (!user.resetCodeExp || user.resetCodeExp < Date.now()) {
-    return res.status(400).json({ error: 'Recovery code has expired. Please request a new one.' });
+  if ((user.resetAttempts || 0) >= 5) {
+    user.resetCode = '';
+    user.resetCodeExp = 0;
+    await saveDB(db);
+    return res.status(429).json({ error: 'Too many invalid attempts. Please request a new recovery code.' });
+  }
+  if (!verifyOtpHash(code, user.resetCode, db.admin.secret)) {
+    user.resetAttempts = (user.resetAttempts || 0) + 1;
+    await saveDB(db);
+    return res.status(400).json({ error: 'Invalid recovery code.' });
   }
   user.passwordHash = hashPassword(cleanPass);
   user.passwordNeedsSetup = false;
   user.resetCode = '';
   user.resetCodeExp = 0;
+  user.resetAttempts = 0;
+  user.tokenVersion = (user.tokenVersion || 1) + 1;
   addUserActivity(user, 'Password Reset', 'Account password updated via recovery code');
   await saveDB(db);
-  const token = signToken(user.phone, db.admin.secret, 'customer', user.id);
+  const token = signToken(user.phone, db.admin.secret, 'customer', user.id, user.tokenVersion);
   res.json({ ok: true, token, user: sanitizeUser(user) });
 });
 
-app.post('/api/auth/verify-email', requireCustomer, async (req, res) => {
+app.post('/api/auth/verify-email', otpVerifyRateLimit, requireCustomer, async (req, res) => {
   const { code } = req.body || {};
   const user = req.customer;
-  if (!code || String(code).trim() !== String(user.verificationCode || '')) {
+  if (!user.verificationCode || !user.verificationCodeExp || user.verificationCodeExp < Date.now()) {
+    return res.status(400).json({ error: 'Verification code has expired. Please request a new one.' });
+  }
+  if ((user.verificationAttempts || 0) >= 5) {
+    user.verificationCode = '';
+    user.verificationCodeExp = 0;
+    await saveDB(req.db);
+    return res.status(429).json({ error: 'Too many invalid attempts. Please request a new code.' });
+  }
+  if (!code || !verifyOtpHash(code, user.verificationCode, req.db.admin.secret)) {
+    user.verificationAttempts = (user.verificationAttempts || 0) + 1;
+    await saveDB(req.db);
     return res.status(400).json({ error: 'Invalid verification code. Please check your email.' });
   }
   user.emailVerified = true;
   user.verificationCode = '';
+  user.verificationCodeExp = 0;
+  user.verificationAttempts = 0;
   const emailRes = await sendActivityEmail({
     to: user.email,
     customerName: user.name,
@@ -896,30 +1058,37 @@ app.post('/api/auth/verify-email', requireCustomer, async (req, res) => {
     details: [`Email <strong>${user.email}</strong> has been verified successfully.`],
     settings: req.db.settings,
   });
-  addUserActivity(user, 'Email Verified', `${user.email} verified`, emailRes?.previewUrl || '');
+  addUserActivity(user, 'Email Verified', `${user.email} verified`, '');
   await saveDB(req.db);
-  res.json({ user: sanitizeUser(user), emailRes });
+  res.json({ user: sanitizeUser(user), emailRes: safeEmailResponse(emailRes) });
 });
 
-app.post('/api/auth/resend-verification', requireCustomer, async (req, res) => {
+app.post('/api/auth/resend-verification', otpRequestRateLimit, requireCustomer, async (req, res) => {
   const user = req.customer;
   if (!user.email) {
     return res.status(400).json({ error: 'Please add an email address in your profile first.' });
   }
-  user.verificationCode = generateOtp();
+  if (user.otpLastSentAt && Date.now() - user.otpLastSentAt < 60 * 1000) {
+    return res.status(429).json({ error: 'Please wait 60 seconds before requesting another code.' });
+  }
+  const otp = generateOtp();
+  user.verificationCode = hashOtp(otp, req.db.admin.secret);
+  user.verificationCodeExp = Date.now() + 10 * 60 * 1000;
+  user.verificationAttempts = 0;
+  user.otpLastSentAt = Date.now();
   user.emailVerified = false;
   const emailRes = await sendActivityEmail({
     to: user.email,
     customerName: user.name,
     badge: 'Email Verification',
     title: 'Your New Verification Code',
-    highlightCode: user.verificationCode,
-    details: [`Use this 6-digit code to verify <strong>${user.email}</strong>.`],
+    highlightCode: otp,
+    details: [`Use this 6-digit code to verify <strong>${user.email}</strong>. Expires in 10 minutes.`],
     settings: req.db.settings,
   });
-  addUserActivity(user, 'Verification Code Sent', `Sent to ${user.email}`, emailRes?.previewUrl || '');
+  addUserActivity(user, 'Verification Code Sent', `Sent to ${user.email}`, '');
   await saveDB(req.db);
-  res.json({ user: sanitizeUser(user), emailRes });
+  res.json({ user: sanitizeUser(user), emailRes: safeEmailResponse(emailRes) });
 });
 
 app.get('/api/auth/me', requireCustomer, (req, res) => {
@@ -994,17 +1163,29 @@ app.get('/api/auth/orders', requireCustomer, (req, res) => {
 // ADMIN AUTH & DASHBOARD
 // ==========================================
 
-app.post('/api/admin/login', async (req, res) => {
+app.post('/api/admin/login', adminLoginRateLimit, async (req, res) => {
   const { username, password } = req.body || {};
   const db = await loadDB();
   if (
     String(username || '').trim() === db.admin.username &&
     verifyPassword(String(password || '').trim(), db.admin.passwordHash)
   ) {
-    const token = signToken(db.admin.username, db.admin.secret, 'admin');
+    const token = signToken(
+      db.admin.username,
+      db.admin.secret,
+      'admin',
+      null,
+      db.admin.tokenVersion || 1
+    );
     return res.json({ token, username: db.admin.username });
   }
   return res.status(401).json({ error: 'Invalid username or password.' });
+});
+
+app.post('/api/admin/logout', requireAdmin, async (req, res) => {
+  req.db.admin.tokenVersion = (req.db.admin.tokenVersion || 1) + 1;
+  await saveDB(req.db);
+  res.json({ ok: true });
 });
 
 app.get('/api/admin/bootstrap', requireAdmin, (req, res) => {
@@ -1014,7 +1195,7 @@ app.get('/api/admin/bootstrap', requireAdmin, (req, res) => {
     products: db.products || [],
     categories: db.categories || [],
     orders: db.orders || [],
-    settings: db.settings || {},
+    settings: sanitizeAdminSettings(db.settings || {}),
     coupons: db.coupons || [],
     quotes: db.booklistQuotes || [],
     customers: buildCustomersList(db),
@@ -1141,6 +1322,217 @@ app.post('/api/admin/products', requireAdmin, async (req, res) => {
   db.products.unshift(product);
   await saveDB(db);
   res.status(201).json({ product });
+});
+
+function parseBoolFlag(val, defaultVal = false) {
+  if (typeof val === 'boolean') return val;
+  if (val === undefined || val === null || val === '') return defaultVal;
+  const s = String(val).trim().toLowerCase();
+  if (['true', '1', 'yes', 'y'].includes(s)) return true;
+  if (['false', '0', 'no', 'n'].includes(s)) return false;
+  return defaultVal;
+}
+
+function escapeCsvCell(val) {
+  let s = val === undefined || val === null ? '' : String(val);
+  // Prevent CSV/Excel formula injection
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
+  return s;
+}
+
+app.get('/api/admin/products/export-csv', requireAdmin, async (req, res) => {
+  const db = req.db;
+  const catNameById = new Map((db.categories || []).map((c) => [c.id, c.name]));
+  const headers = [
+    'name',
+    'sku',
+    'category',
+    'price',
+    'mrp',
+    'stock',
+    'badge',
+    'featured',
+    'active',
+    'description',
+    'highlights',
+    'image',
+  ];
+  const rows = (db.products || []).map((p) =>
+    [
+      p.name || '',
+      p.sku || '',
+      catNameById.get(p.categoryId) || p.categoryId || '',
+      p.price ?? '',
+      p.mrp ?? '',
+      p.stock ?? 0,
+      p.badge || '',
+      p.featured ? 'true' : 'false',
+      p.active === false ? 'false' : 'true',
+      p.description || '',
+      Array.isArray(p.highlights) ? p.highlights.join(' | ') : '',
+      p.image || '',
+    ]
+      .map(escapeCsvCell)
+      .join(',')
+  );
+
+  const csv = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', 'attachment; filename="satish-pustak-products.csv"');
+  res.send(csv);
+});
+
+app.post('/api/admin/products/bulk', requireAdmin, async (req, res) => {
+  const db = req.db;
+  const { products: incoming, mode = 'upsert' } = req.body || {};
+
+  if (!Array.isArray(incoming) || incoming.length === 0) {
+    return res.status(400).json({ error: 'Please provide at least one product to import.' });
+  }
+  if (incoming.length > 500) {
+    return res.status(400).json({ error: 'Maximum 500 products per batch. Split larger files into batches.' });
+  }
+
+  const categories = db.categories || [];
+  const resolveCategoryId = (raw) => {
+    const key = String(raw || '').trim().toLowerCase();
+    if (!key) return null;
+    const match = categories.find(
+      (c) =>
+        String(c.id).toLowerCase() === key ||
+        String(c.slug || '').toLowerCase() === key ||
+        String(c.name || '').toLowerCase() === key
+    );
+    return match ? match.id : null;
+  };
+
+  const existingBySku = new Map();
+  (db.products || []).forEach((p, idx) => {
+    const k = String(p.sku || '').trim().toLowerCase();
+    if (k) existingBySku.set(k, idx);
+  });
+
+  let created = 0;
+  let updated = 0;
+  let skipped = 0;
+  const errors = [];
+  const newProducts = [];
+  const baseTs = Date.now();
+
+  incoming.forEach((raw, idx) => {
+    const rowNum = raw?.__rowNum || idx + 2;
+    const name = String(raw?.name || '').trim();
+    const categoryId = resolveCategoryId(raw?.categoryId || raw?.category);
+    const price = Number(raw?.price);
+    const mrp = Number(raw?.mrp) > 0 ? Number(raw.mrp) : price;
+    const stock = Math.max(0, parseInt(raw?.stock, 10) || 0);
+
+    if (!name) {
+      errors.push({ row: rowNum, message: 'Missing product name.' });
+      skipped++;
+      return;
+    }
+    if (!categoryId) {
+      errors.push({
+        row: rowNum,
+        name,
+        message: `Unknown category "${raw?.category || raw?.categoryId || ''}".`,
+      });
+      skipped++;
+      return;
+    }
+    if (!Number.isFinite(price) || price <= 0) {
+      errors.push({ row: rowNum, name, message: 'Invalid price (must be > 0).' });
+      skipped++;
+      return;
+    }
+
+    const sku = String(raw?.sku || `SPB-${Math.floor(1000 + Math.random() * 9000)}-${idx}`).trim();
+    const skuKey = sku.toLowerCase();
+    const imageUrl = String(raw?.image || '').trim() || '/images/products/notebooks-set.jpg';
+    const imageAlt = String(raw?.imageAlt || '').trim();
+    const normalizedImages = normalizeProductImages(raw?.images, imageUrl, imageAlt);
+    const primaryUrl = normalizedImages[0]?.url || imageUrl;
+    const primaryAlt = normalizedImages[0]?.alt || imageAlt;
+
+    const highlights = Array.isArray(raw?.highlights)
+      ? raw.highlights.map((h) => String(h).trim()).filter(Boolean)
+      : String(raw?.highlights || '')
+          .split(/\||\r?\n/)
+          .map((h) => h.trim())
+          .filter(Boolean);
+
+    const existingIdx = existingBySku.get(skuKey);
+    if (existingIdx !== undefined && mode === 'skip-duplicates') {
+      skipped++;
+      return;
+    }
+
+    if (existingIdx !== undefined && existingIdx >= 0 && mode === 'upsert') {
+      const prev = db.products[existingIdx];
+      const keepImage = !String(raw?.image || '').trim();
+      db.products[existingIdx] = {
+        ...prev,
+        name,
+        sku,
+        categoryId,
+        price,
+        mrp,
+        stock,
+        image: keepImage ? prev.image : primaryUrl,
+        imageAlt: keepImage ? prev.imageAlt : primaryAlt,
+        images: keepImage ? prev.images : normalizedImages,
+        featured: raw?.featured !== undefined && raw?.featured !== '' ? parseBoolFlag(raw.featured, prev.featured) : prev.featured,
+        badge: raw?.badge !== undefined && raw?.badge !== '' ? String(raw.badge).trim() : prev.badge,
+        description: raw?.description !== undefined && raw?.description !== '' ? String(raw.description).trim() : prev.description,
+        highlights: highlights.length > 0 ? highlights : prev.highlights,
+        active: raw?.active !== undefined && raw?.active !== '' ? parseBoolFlag(raw.active, prev.active !== false) : prev.active,
+      };
+      updated++;
+      return;
+    }
+
+    const product = {
+      id: `prod-${baseTs}-${idx}`,
+      name,
+      sku,
+      categoryId,
+      price,
+      mrp,
+      stock,
+      image: primaryUrl,
+      imageAlt: primaryAlt,
+      images: normalizedImages,
+      featured: parseBoolFlag(raw?.featured, false),
+      badge: String(raw?.badge || '').trim(),
+      description: String(raw?.description || '').trim(),
+      seoTitle: String(raw?.seoTitle || '').trim(),
+      seoDescription: String(raw?.seoDescription || '').trim(),
+      reviews: [],
+      highlights,
+      active: parseBoolFlag(raw?.active, true),
+    };
+    newProducts.push(product);
+    existingBySku.set(skuKey, -1); // prevent duplicate SKU within same batch from double-creating if upsert
+    created++;
+  });
+
+  if (newProducts.length > 0) {
+    db.products = [...newProducts, ...(db.products || [])];
+  }
+
+  if (created > 0 || updated > 0) {
+    await saveDB(db);
+  }
+
+  res.status(200).json({
+    created,
+    updated,
+    skipped,
+    errors,
+    totalProcessed: incoming.length,
+  });
 });
 
 app.put('/api/admin/products/:id', requireAdmin, async (req, res) => {
@@ -1629,7 +2021,7 @@ app.delete('/api/admin/purchase-orders/:id', requireAdmin, async (req, res) => {
 // ==========================================
 
 app.get('/api/admin/settings', requireAdmin, (req, res) => {
-  res.json({ settings: req.db.settings });
+  res.json({ settings: sanitizeAdminSettings(req.db.settings) });
 });
 
 app.get('/api/admin/database/export', requireAdmin, (req, res) => {
@@ -1658,7 +2050,11 @@ app.get('/api/admin/database/export', requireAdmin, (req, res) => {
 
 app.get('/api/admin/orders/export-csv', requireAdmin, (req, res) => {
   const orders = req.db.orders || [];
-  const esc = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const esc = (v) => {
+    let s = String(v ?? '');
+    if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+    return `"${s.replace(/"/g, '""')}"`;
+  };
   const header = [
     'Order Number',
     'Date',
@@ -1732,12 +2128,16 @@ app.delete('/api/admin/database/clear', requireAdmin, async (req, res) => {
 
 app.post('/api/admin/test-email', requireAdmin, async (req, res) => {
   const { smtpHost, smtpPort, smtpUser, smtpPass, to } = req.body || {};
+  const resolvedPass =
+    smtpPass !== undefined && String(smtpPass).trim() !== SECRET_MASK
+      ? String(smtpPass).trim()
+      : req.db.settings?.smtpPass || '';
   const mergedSettings = {
     ...req.db.settings,
     ...(smtpHost !== undefined ? { smtpHost: String(smtpHost).trim() } : {}),
     ...(smtpPort !== undefined ? { smtpPort: Number(smtpPort) || 587 } : {}),
     ...(smtpUser !== undefined ? { smtpUser: String(smtpUser).trim() } : {}),
-    ...(smtpPass !== undefined ? { smtpPass: String(smtpPass).trim() } : {}),
+    smtpPass: resolvedPass,
   };
   const recipient = (to || mergedSettings.email || mergedSettings.smtpUser || '').trim();
   if (!recipient || !recipient.includes('@')) {
@@ -1795,7 +2195,12 @@ app.put('/api/admin/settings', requireAdmin, async (req, res) => {
     'gscVerificationCode',
   ];
   for (const f of fields) {
-    if (body[f] !== undefined) db.settings[f] = String(body[f]).trim();
+    if (body[f] === undefined) continue;
+    const val = String(body[f]).trim();
+    if ((f === 'smtpPass' || f === 'razorpayKeySecret') && val === SECRET_MASK) {
+      continue;
+    }
+    db.settings[f] = val;
   }
   if (body.smtpPort !== undefined) {
     db.settings.smtpPort = Number(body.smtpPort) || 587;
@@ -1811,9 +2216,10 @@ app.put('/api/admin/settings', requireAdmin, async (req, res) => {
       return res.status(400).json({ error: 'New admin password must be at least 8 characters.' });
     }
     db.admin.passwordHash = hashPassword(String(body.newPassword).trim());
+    db.admin.tokenVersion = (db.admin.tokenVersion || 1) + 1;
   }
   await saveDB(db);
-  res.json({ settings: db.settings });
+  res.json({ settings: sanitizeAdminSettings(db.settings) });
 });
 
 // ==========================================

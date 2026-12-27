@@ -2,16 +2,68 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { put, get } from '@vercel/blob';
+import { put } from '@vercel/blob';
+import pg from 'pg';
+
+const { Pool } = pg;
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const DATA_DIR = process.env.VERCEL ? '/tmp/spb-data' : path.join(__dirname, 'data');
 const DB_FILE = path.join(DATA_DIR, 'store.json');
-const BLOB_DB_PATH = 'store/db.json';
+const DEV_SECRET_FILE = path.join(DATA_DIR, '.dev-secret');
 
-const DEFAULT_SECRET = process.env.AUTH_SECRET || 'spb-satish-pustak-bhandar-hmac-key-v1';
+function resolveAuthSecret() {
+  const envSecret = (process.env.AUTH_SECRET || '').trim();
+  if (envSecret.length >= 32) return envSecret;
+  if (process.env.VERCEL || process.env.NODE_ENV === 'production') {
+    throw new Error(
+      'SECURITY ERROR: AUTH_SECRET environment variable (min 32 chars) must be set in production.'
+    );
+  }
+  // Local development only: persist a random secret outside Git so dev tokens survive restarts
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  if (fs.existsSync(DEV_SECRET_FILE)) {
+    const saved = fs.readFileSync(DEV_SECRET_FILE, 'utf8').trim();
+    if (saved.length >= 32) return saved;
+  }
+  const generated = crypto.randomBytes(32).toString('hex');
+  fs.writeFileSync(DEV_SECRET_FILE, generated, { mode: 0o600 });
+  return generated;
+}
+
+const DEFAULT_SECRET = resolveAuthSecret();
+
+let pgPool = null;
+let pgInitPromise = null;
+
+function getPgPool() {
+  const connStr = (process.env.DATABASE_URL || process.env.POSTGRES_URL || '').trim();
+  if (!connStr) return null;
+  if (!pgPool) {
+    const isLocal = /localhost|127\.0\.0\.1/i.test(connStr);
+    pgPool = new Pool({
+      connectionString: connStr,
+      ssl: isLocal ? false : { rejectUnauthorized: false },
+      max: 5,
+    });
+  }
+  return pgPool;
+}
+
+async function ensurePgSchema(pool) {
+  if (!pgInitPromise) {
+    pgInitPromise = pool.query(`
+      CREATE TABLE IF NOT EXISTS spb_store (
+        id TEXT PRIMARY KEY,
+        data JSONB NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      );
+    `);
+  }
+  return pgInitPromise;
+}
 
 const DEFAULT_SETTINGS = {
   shopName: 'Satish Pustak Bhandar',
@@ -56,12 +108,19 @@ export function hashPassword(password, salt = crypto.randomBytes(16).toString('h
 export function verifyPassword(password, storedHash) {
   if (!storedHash || !storedHash.includes(':')) return false;
   const [salt, key] = storedHash.split(':');
-  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
-  return crypto.timingSafeEqual(Buffer.from(key, 'hex'), Buffer.from(derived, 'hex'));
+  if (!salt || !key || !/^[0-9a-f]+$/i.test(key)) return false;
+  const keyBuf = Buffer.from(key, 'hex');
+  const derivedBuf = crypto.scryptSync(String(password || ''), salt, 64);
+  if (keyBuf.length !== derivedBuf.length) return false;
+  return crypto.timingSafeEqual(keyBuf, derivedBuf);
 }
 
 export function isBlobEnabled() {
   return Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+}
+
+export function isDatabaseConfigured() {
+  return Boolean((process.env.DATABASE_URL || process.env.POSTGRES_URL || '').trim());
 }
 
 export function createSeedData() {
@@ -69,8 +128,11 @@ export function createSeedData() {
     nextOrderSeq: 1001,
     admin: {
       username: process.env.ADMIN_USERNAME || 'satish_admin',
-      passwordHash: hashPassword(process.env.ADMIN_PASSWORD || 'Spb@Store#2026!'),
+      passwordHash: hashPassword(
+        process.env.ADMIN_PASSWORD || crypto.randomBytes(12).toString('hex')
+      ),
       secret: DEFAULT_SECRET,
+      tokenVersion: 1,
     },
     settings: { ...DEFAULT_SETTINGS },
     categories: [
@@ -307,7 +369,10 @@ export function createSeedData() {
 
 function normalizeDB(data) {
   data.settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
-  if (data.admin) data.admin.secret = DEFAULT_SECRET;
+  if (data.admin) {
+    data.admin.secret = DEFAULT_SECRET;
+    if (!Number.isInteger(data.admin.tokenVersion)) data.admin.tokenVersion = 1;
+  }
   if (!Array.isArray(data.products)) data.products = [];
   if (!Array.isArray(data.categories)) data.categories = [];
   if (!Array.isArray(data.orders)) data.orders = [];
@@ -320,33 +385,24 @@ function normalizeDB(data) {
   return data;
 }
 
-async function streamToText(stream) {
-  const reader = stream.getReader();
-  const chunks = [];
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    chunks.push(value);
-  }
-  return Buffer.concat(chunks.map((c) => Buffer.from(c))).toString('utf8');
-}
-
 export async function loadDB() {
-  if (isBlobEnabled()) {
-    try {
-      const res = await get(BLOB_DB_PATH, { access: 'public', useCache: false });
-      if (res && res.statusCode === 200 && res.stream) {
-        const raw = await streamToText(res.stream);
-        return normalizeDB(JSON.parse(raw));
-      }
-    } catch (err) {
-      if (!String(err?.message || '').toLowerCase().includes('not found')) {
-        console.error('Blob read warning:', err?.message || err);
-      }
+  const pool = getPgPool();
+  if (pool) {
+    await ensurePgSchema(pool);
+    const result = await pool.query('SELECT data FROM spb_store WHERE id = $1 LIMIT 1', ['main']);
+    if (result.rows.length > 0 && result.rows[0].data) {
+      return normalizeDB(result.rows[0].data);
     }
     const seed = createSeedData();
     await saveDB(seed);
     return seed;
+  }
+
+  if (process.env.VERCEL && !loadDB._warnedNoDb) {
+    loadDB._warnedNoDb = true;
+    console.warn(
+      'SECURITY WARNING: DATABASE_URL is not configured. Using ephemeral /tmp storage instead of public Blob.'
+    );
   }
 
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -361,16 +417,18 @@ export async function loadDB() {
 
 export async function saveDB(data) {
   const normalized = normalizeDB(data);
-  if (isBlobEnabled()) {
-    await put(BLOB_DB_PATH, JSON.stringify(normalized), {
-      access: 'public',
-      allowOverwrite: true,
-      addRandomSuffix: false,
-      cacheControlMaxAge: 0,
-      contentType: 'application/json',
-    });
+  const pool = getPgPool();
+  if (pool) {
+    await ensurePgSchema(pool);
+    await pool.query(
+      `INSERT INTO spb_store (id, data, updated_at)
+       VALUES ($1, $2::jsonb, NOW())
+       ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
+      ['main', JSON.stringify(normalized)]
+    );
     return;
   }
+
   fs.mkdirSync(DATA_DIR, { recursive: true });
   const tmpFile = `${DB_FILE}.tmp`;
   fs.writeFileSync(tmpFile, JSON.stringify(normalized, null, 2), 'utf8');

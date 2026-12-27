@@ -41,6 +41,7 @@ import {
 import { apiFetch, formatINR, buildWhatsAppCustomerUpdateUrl, buildWhatsAppChatUrl } from '../utils/api';
 import InvoiceModal from './InvoiceModal';
 import SupplierPoTab from './SupplierPoTab';
+import BulkUploadModal from './BulkUploadModal';
 
 const ORDER_STATUSES = ['Pending', 'Confirmed', 'Packed', 'Shipped', 'Delivered', 'Cancelled'];
 
@@ -97,6 +98,8 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
   const [orderFilter, setOrderFilter] = useState('All');
   const [productSearch, setProductSearch] = useState('');
   const [editingProduct, setEditingProduct] = useState(null); // null | 'new' | product obj
+  const [bulkUploadOpen, setBulkUploadOpen] = useState(false);
+  const [exportingCsv, setExportingCsv] = useState(false);
   const [productForm, setProductForm] = useState({});
   const [uploadingImg, setUploadingImg] = useState(false);
   const [uploadingBrand, setUploadingBrand] = useState(''); // '' | 'logoUrl' | 'heroImageUrl'
@@ -1082,16 +1085,29 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
                   Real-time sales, order queue, and inventory health.
                 </p>
               </div>
-              <button
-                onClick={() => {
-                  setTab('products');
-                  openNewProduct();
-                }}
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#D96B27] px-4 py-2.5 text-xs font-semibold text-white shadow-xs hover:bg-[#C15B1D]"
-              >
-                <Plus className="h-4 w-4" />
-                Add New Item
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTab('products');
+                    setBulkUploadOpen(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#1E3A5F] bg-white px-4 py-2.5 text-xs font-semibold text-[#1E3A5F] shadow-xs hover:bg-[#1E3A5F] hover:text-white"
+                >
+                  <Upload className="h-4 w-4" />
+                  Bulk Upload Items
+                </button>
+                <button
+                  onClick={() => {
+                    setTab('products');
+                    openNewProduct();
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#D96B27] px-4 py-2.5 text-xs font-semibold text-white shadow-xs hover:bg-[#C15B1D]"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add New Item
+                </button>
+              </div>
             </div>
 
             {/* KPI Cards */}
@@ -1270,6 +1286,44 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
                     Stock Empty Categories
                   </button>
                 )}
+                <button
+                  type="button"
+                  disabled={exportingCsv}
+                  onClick={async () => {
+                    setExportingCsv(true);
+                    try {
+                      const token = localStorage.getItem('spb_admin_token');
+                      const res = await fetch('/api/admin/products/export-csv', {
+                        headers: token ? { Authorization: `Bearer ${token}` } : {},
+                      });
+                      if (!res.ok) throw new Error('Export failed');
+                      const blob = await res.blob();
+                      const url = URL.createObjectURL(blob);
+                      const a = document.createElement('a');
+                      a.href = url;
+                      a.download = 'satish-pustak-products.csv';
+                      a.click();
+                      URL.revokeObjectURL(url);
+                      showToast('Products exported to CSV!');
+                    } catch (err) {
+                      showToast(`Export error: ${err.message}`);
+                    } finally {
+                      setExportingCsv(false);
+                    }
+                  }}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#EAE2D6] bg-white px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-[#1E3A5F] hover:bg-[#FAF7F2] disabled:opacity-50"
+                >
+                  <Download className="h-4 w-4" />
+                  Export CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBulkUploadOpen(true)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#1E3A5F] bg-[#FAF7F2] px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-[#1E3A5F] hover:bg-[#1E3A5F] hover:text-white"
+                >
+                  <Upload className="h-4 w-4" />
+                  Bulk Upload
+                </button>
                 <button
                   onClick={openNewProduct}
                   className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#1E3A5F] px-4 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-[#162C49]"
@@ -3154,6 +3208,16 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
           </div>
         </div>
       )}
+      <BulkUploadModal
+        isOpen={bulkUploadOpen}
+        onClose={() => setBulkUploadOpen(false)}
+        categories={categories}
+        existingProducts={products}
+        showToast={showToast}
+        onImported={async () => {
+          await Promise.all([loadAllAdminData(), onStoreMutated()]);
+        }}
+      />
     </div>
   );
 }
