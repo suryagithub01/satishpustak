@@ -23,6 +23,7 @@ export default function CheckoutModal({
   onOrderPlaced,
   onOpenAuth,
   onOpenAccount,
+  onUserVerified,
 }) {
   const [form, setForm] = useState({
     customerName: '',
@@ -62,6 +63,9 @@ export default function CheckoutModal({
   const [placedOrder, setPlacedOrder] = useState(null);
   const [emailStatus, setEmailStatus] = useState(null);
   const [accountCreated, setAccountCreated] = useState(false);
+  const [verifyCode, setVerifyCode] = useState('');
+  const [verifyMsg, setVerifyMsg] = useState('');
+  const [verifyLoading, setVerifyLoading] = useState(false);
 
   const subtotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const discount = appliedCoupon ? appliedCoupon.discount : 0;
@@ -376,26 +380,124 @@ export default function CheckoutModal({
               </button>
             </div>
           </div>
+        ) : !user ? (
+          <div className="py-4 text-center">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[#1E3A5F]/10 text-[#1E3A5F]">
+              <ShieldCheck className="h-7 w-7" />
+            </div>
+            <h2 className="mt-4 font-display text-2xl font-bold text-[#1E3A5F]">
+              Verify Your Account to Checkout
+            </h2>
+            <p className="mt-2 text-sm text-[#6B7280]">
+              To prevent fake orders and keep your details safe, please sign in or create an account
+              with email OTP verification before placing your order.
+            </p>
+            <div className="mt-6 flex flex-col gap-2.5">
+              <button
+                type="button"
+                onClick={onOpenAuth}
+                className="flex w-full items-center justify-center gap-2 rounded-full bg-[#1E3A5F] px-6 py-3.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#162C49]"
+              >
+                <ShieldCheck className="h-4 w-4" />
+                Sign In / Sign Up &amp; Verify OTP
+              </button>
+              <button
+                type="button"
+                onClick={handleClose}
+                className="w-full rounded-full border border-[#E2D9CB] py-2.5 text-sm font-semibold text-[#6B7280] hover:bg-[#FAF7F2]"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        ) : !user.emailVerified ? (
+          <div className="py-4">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[#D96B27]/15 text-[#D96B27]">
+              <MailCheck className="h-7 w-7" />
+            </div>
+            <h2 className="mt-4 text-center font-display text-2xl font-bold text-[#1E3A5F]">
+              Verify Your Email OTP
+            </h2>
+            <p className="mt-1.5 text-center text-sm text-[#6B7280]">
+              Please verify <strong>{user.email || 'your email'}</strong> with a 6-digit OTP before
+              placing your order.
+            </p>
+
+            {error && (
+              <div className="mt-4 rounded-xl bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-700">
+                {error}
+              </div>
+            )}
+            {verifyMsg && (
+              <div className="mt-4 rounded-xl bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
+                {verifyMsg}
+              </div>
+            )}
+
+            <div className="mt-5 space-y-3">
+              <button
+                type="button"
+                disabled={verifyLoading}
+                onClick={async () => {
+                  setError('');
+                  setVerifyMsg('');
+                  setVerifyLoading(true);
+                  try {
+                    await apiFetch('/api/auth/resend-verification', { method: 'POST' });
+                    setVerifyMsg(`6-digit OTP sent to ${user.email}. Check your inbox.`);
+                  } catch (err) {
+                    setError(err.message || 'Could not send OTP.');
+                  } finally {
+                    setVerifyLoading(false);
+                  }
+                }}
+                className="w-full rounded-full border border-[#1E3A5F] bg-[#FAF7F2] py-2.5 text-xs font-bold text-[#1E3A5F] hover:bg-[#1E3A5F] hover:text-white disabled:opacity-50"
+              >
+                {verifyLoading ? 'Sending...' : 'Send Verification OTP'}
+              </button>
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={verifyCode}
+                  onChange={(e) => setVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="Enter 6-digit OTP"
+                  className="flex-1 rounded-xl border border-[#E2D9CB] px-3.5 py-2.5 font-mono text-sm tracking-widest focus:border-[#1E3A5F] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={verifyLoading || verifyCode.length !== 6}
+                  onClick={async () => {
+                    setError('');
+                    setVerifyMsg('');
+                    setVerifyLoading(true);
+                    try {
+                      const res = await apiFetch('/api/auth/verify-email', {
+                        method: 'POST',
+                        body: JSON.stringify({ code: verifyCode }),
+                      });
+                      onUserVerified?.(res.user);
+                    } catch (err) {
+                      setError(err.message || 'Invalid OTP code.');
+                    } finally {
+                      setVerifyLoading(false);
+                    }
+                  }}
+                  className="rounded-xl bg-[#1E3A5F] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#162C49] disabled:opacity-50"
+                >
+                  Verify &amp; Continue
+                </button>
+              </div>
+            </div>
+          </div>
         ) : (
           <div>
             <h2 className="font-display text-2xl font-bold text-[#1E3A5F]">Complete Your Order</h2>
             <p className="mt-1 text-sm text-[#6B7280]">
-              Enter your details below — we&rsquo;ll automatically create your account &amp; send an
-              order confirmation email.
+              Signed in as verified user <strong>{user.name}</strong> ({user.email}).
             </p>
-
-            {!user && onOpenAuth && (
-              <div className="mt-3 flex items-center justify-between rounded-xl border border-[#EAE2D6] bg-[#FAF7F2] px-3.5 py-2 text-xs">
-                <span className="text-[#4B5563]">Already have an account?</span>
-                <button
-                  type="button"
-                  onClick={onOpenAuth}
-                  className="font-bold text-[#D96B27] hover:underline"
-                >
-                  Sign In to Auto-Fill
-                </button>
-              </div>
-            )}
 
             {error && (
               <div className="mt-4 rounded-xl bg-rose-50 px-4 py-3 text-sm font-medium text-rose-700">
@@ -435,33 +537,16 @@ export default function CheckoutModal({
 
               <div>
                 <label className="mb-1 block text-xs font-semibold text-[#374151]">
-                  Email Address * (Order confirmation will be sent here)
+                  Verified Email Address
                 </label>
                 <input
                   required
+                  readOnly
                   type="email"
                   value={form.customerEmail}
-                  onChange={(e) => setForm({ ...form, customerEmail: e.target.value })}
-                  placeholder="yourname@gmail.com"
-                  className="w-full rounded-xl border border-[#E2D9CB] px-3.5 py-2.5 text-sm focus:border-[#1E3A5F] focus:outline-none"
+                  className="w-full rounded-xl border border-[#E2D9CB] bg-[#FAF7F2] px-3.5 py-2.5 text-sm text-[#4B5563]"
                 />
               </div>
-
-              {!user && (
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-[#374151]">
-                    Set Account Password (Optional — defaults to your mobile number)
-                  </label>
-                  <input
-                    type="password"
-                    minLength={4}
-                    value={form.accountPassword}
-                    onChange={(e) => setForm({ ...form, accountPassword: e.target.value })}
-                    placeholder="Choose a password to sign in later"
-                    className="w-full rounded-xl border border-[#E2D9CB] px-3.5 py-2.5 text-sm focus:border-[#1E3A5F] focus:outline-none"
-                  />
-                </div>
-              )}
 
               {/* Delivery Type */}
               <div>

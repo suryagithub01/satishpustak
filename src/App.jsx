@@ -439,9 +439,10 @@ export default function App() {
             onOpenAuth={() => {
               setCheckoutOpen(false);
               setPendingCheckout(true);
-              setAuthPrompt('Sign in to auto-fill your saved address & view your orders.');
+              setAuthPrompt('Sign up & verify your email OTP to place your order.');
               setAuthOpen(true);
             }}
+            onUserVerified={setUser}
             onOpenAccount={() => {
               setCheckoutOpen(false);
               setAccountOpen(true);

@@ -576,9 +576,12 @@ function computeOrderTotals(db, items, couponCode, deliveryType = 'delivery') {
   };
 }
 
-app.post('/api/payments/razorpay/order', async (req, res) => {
+app.post('/api/payments/razorpay/order', requireCustomer, async (req, res) => {
+  if (!req.customer.emailVerified) {
+    return res.status(403).json({ error: 'Please verify your email OTP before paying.', code: 'EMAIL_NOT_VERIFIED' });
+  }
   const { items, couponCode, deliveryType } = req.body || {};
-  const db = await loadDB();
+  const db = req.db;
   const { keyId, keySecret } = getRazorpayCredentials(db.settings);
   if (!keyId || !keySecret) {
     return res.status(400).json({ error: 'Razorpay is not configured yet in store settings.' });
@@ -628,7 +631,14 @@ app.post('/api/payments/razorpay/order', async (req, res) => {
   }
 });
 
-app.post('/api/orders', async (req, res) => {
+app.post('/api/orders', requireCustomer, async (req, res) => {
+  if (!req.customer.emailVerified) {
+    return res.status(403).json({
+      error: 'Please verify your email OTP before placing an order.',
+      code: 'EMAIL_NOT_VERIFIED',
+    });
+  }
+
   const {
     customerName,
     customerEmail,
@@ -640,7 +650,6 @@ app.post('/api/orders', async (req, res) => {
     deliveryType,
     paymentMethod,
     couponCode,
-    accountPassword,
     items,
     razorpayOrderId,
     razorpayPaymentId,
@@ -648,15 +657,16 @@ app.post('/api/orders', async (req, res) => {
   } = req.body || {};
 
   const resolvedDeliveryType = deliveryType === 'pickup' ? 'pickup' : 'delivery';
-  const cleanP = normalizePhone(phone);
-  if (!customerName?.trim() || cleanP.length !== 10 || (resolvedDeliveryType !== 'pickup' && !address?.trim())) {
+  const cleanP = normalizePhone(phone || req.customer.phone);
+  const resolvedName = (customerName || req.customer.name || '').trim();
+  if (!resolvedName || cleanP.length !== 10 || (resolvedDeliveryType !== 'pickup' && !address?.trim())) {
     return res.status(400).json({ error: 'Name, valid 10-digit mobile number, and delivery address are required.' });
   }
-  const db = await loadDB();
-  let loggedInUser = getOptionalCustomer(req, db);
-  const resolvedEmail = (customerEmail || loggedInUser?.email || '').trim().toLowerCase();
+  const db = req.db;
+  const loggedInUser = req.customer;
+  const resolvedEmail = (loggedInUser.email || customerEmail || '').trim().toLowerCase();
   if (!resolvedEmail || !resolvedEmail.includes('@')) {
-    return res.status(400).json({ error: 'A valid email address is required for order confirmation.' });
+    return res.status(400).json({ error: 'A verified email address is required for order confirmation.' });
   }
   const totals = computeOrderTotals(db, items, couponCode, resolvedDeliveryType);
   if (totals.error) {
@@ -679,62 +689,24 @@ app.post('/api/orders', async (req, res) => {
   const seq = db.nextOrderSeq || 1001;
   db.nextOrderSeq = seq + 1;
 
-  let issuedToken = null;
-  let isNewAccount = false;
+  const issuedToken = null;
+  const isNewAccount = false;
 
-  if (!loggedInUser) {
-    const existing = (db.users || []).find(
-      (u) =>
-        (cleanP.length === 10 && normalizePhone(u.phone) === cleanP) ||
-        (u.email && u.email.toLowerCase() === resolvedEmail)
-    );
-    if (existing) {
-      loggedInUser = existing;
-    } else {
-      const userPass = accountPassword ? String(accountPassword).trim() : '';
-      if (userPass && userPass.length < 8) {
-        return res.status(400).json({ error: 'Account password must be at least 8 characters.' });
-      }
-      const initialPass = userPass || crypto.randomBytes(32).toString('hex');
-      loggedInUser = {
-        id: `usr-${Date.now()}`,
-        name: customerName.trim(),
-        phone: cleanP || phone.trim(),
-        email: resolvedEmail,
-        passwordHash: hashPassword(initialPass),
-        passwordNeedsSetup: !userPass,
-        address: resolvedDeliveryType === 'pickup' ? '' : address.trim(),
-        city: (city || '').trim(),
-        pincode: (pincode || '').trim(),
-        preferredPayment: paymentMethod || 'COD',
-        savedUpiId: '',
-        wishlist: [],
-        createdAt: new Date().toISOString(),
-      };
-      db.users = [loggedInUser, ...(db.users || [])];
-      isNewAccount = true;
-    }
-    issuedToken = signToken(loggedInUser.phone, db.admin.secret, 'customer', loggedInUser.id);
-  }
-
-  if (loggedInUser) {
-    loggedInUser.name = customerName.trim() || loggedInUser.name;
-    if (resolvedDeliveryType !== 'pickup' && address?.trim()) {
-      loggedInUser.address = address.trim();
-    }
-    if (resolvedEmail) loggedInUser.email = resolvedEmail;
+  loggedInUser.name = resolvedName;
+  if (resolvedDeliveryType !== 'pickup' && address?.trim()) {
+    loggedInUser.address = address.trim();
     if (city?.trim()) loggedInUser.city = city.trim();
     if (pincode?.trim()) loggedInUser.pincode = pincode.trim();
-    if (paymentMethod) loggedInUser.preferredPayment = paymentMethod;
   }
+  loggedInUser.preferredPayment = paymentMethod || loggedInUser.preferredPayment || 'COD';
 
   const order = {
     id: `ord-${seq}`,
     orderNumber: `SPB-${seq}`,
-    userId: loggedInUser ? loggedInUser.id : null,
-    customerName: customerName.trim(),
+    userId: loggedInUser.id,
+    customerName: resolvedName,
     customerEmail: resolvedEmail,
-    phone: phone.trim(),
+    phone: cleanP,
     deliveryType: resolvedDeliveryType,
     address:
       resolvedDeliveryType === 'pickup'
@@ -829,36 +801,127 @@ app.get('/api/orders/track/:orderNumber', trackRateLimit, async (req, res) => {
 // CUSTOMER AUTH & ACCOUNT ENDPOINTS
 // ==========================================
 
-app.post('/api/auth/signup', otpRequestRateLimit, async (req, res) => {
+app.post('/api/auth/signup/request-otp', otpRequestRateLimit, async (req, res) => {
   const { name, phone, email, password } = req.body || {};
   const cleanP = normalizePhone(phone);
-  if (!name?.trim() || cleanP.length !== 10 || String(password || '').trim().length < 8) {
-    return res
-      .status(400)
-      .json({ error: 'Name, valid 10-digit mobile number, and password (min 8 characters) are required.' });
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (
+    !name?.trim() ||
+    !/^[6-9]\d{9}$/.test(cleanP) ||
+    !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail) ||
+    String(password || '').trim().length < 8
+  ) {
+    return res.status(400).json({
+      error: 'Full name, valid 10-digit Indian mobile, valid email, and password (min 8 chars) are required.',
+    });
   }
+
   const db = await loadDB();
   const exists = (db.users || []).find(
     (u) =>
       normalizePhone(u.phone) === cleanP ||
-      (email?.trim() && u.email && u.email.toLowerCase() === email.trim().toLowerCase())
+      (u.email && u.email.toLowerCase() === cleanEmail)
   );
   if (exists) {
-    return res.status(400).json({ error: 'An account with this phone or email already exists.' });
+    return res.status(400).json({ error: 'An account with this phone or email already exists. Please sign in.' });
   }
-  const verificationOtp = generateOtp();
-  const user = {
-    id: `usr-${Date.now()}`,
+
+  const now = Date.now();
+  db.pendingSignups = (db.pendingSignups || []).filter((p) => p.exp > now);
+
+  const existingPending = db.pendingSignups.find(
+    (p) => p.email === cleanEmail || p.phone === cleanP
+  );
+  if (existingPending && existingPending.lastSentAt && now - existingPending.lastSentAt < 60 * 1000) {
+    return res.status(429).json({ error: 'Please wait 60 seconds before requesting another OTP.' });
+  }
+
+  const otp = generateOtp();
+  const pendingRecord = {
     name: name.trim(),
     phone: cleanP,
-    email: (email || '').trim().toLowerCase(),
-    emailVerified: false,
-    verificationCode: hashOtp(verificationOtp, db.admin.secret),
-    verificationCodeExp: Date.now() + 10 * 60 * 1000,
-    verificationAttempts: 0,
-    otpLastSentAt: Date.now(),
-    tokenVersion: 1,
+    email: cleanEmail,
     passwordHash: hashPassword(String(password).trim()),
+    otpHash: hashOtp(otp, db.admin.secret),
+    exp: now + 10 * 60 * 1000,
+    attempts: 0,
+    lastSentAt: now,
+  };
+
+  db.pendingSignups = [
+    pendingRecord,
+    ...db.pendingSignups.filter((p) => p.email !== cleanEmail && p.phone !== cleanP),
+  ].slice(0, 200);
+
+  const emailRes = await sendActivityEmail({
+    to: cleanEmail,
+    customerName: pendingRecord.name,
+    badge: 'Signup OTP Verification',
+    title: 'Verify Your Account',
+    highlightCode: otp,
+    details: [
+      `Enter this 6-digit OTP to complete your registration at <strong>${db.settings?.shopName || 'Satish Pustak Bhandar'}</strong>.`,
+      `This OTP expires in 10 minutes. Mobile: ${cleanP}`,
+    ],
+    settings: db.settings,
+  });
+
+  await saveDB(db);
+  const [local, domain] = cleanEmail.split('@');
+  const maskedEmail = `${local.slice(0, 2)}***@${domain}`;
+  res.json({
+    ok: true,
+    maskedEmail,
+    emailRes: safeEmailResponse(emailRes),
+  });
+});
+
+app.post('/api/auth/signup/verify-otp', otpVerifyRateLimit, async (req, res) => {
+  const { email, code } = req.body || {};
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanCode = String(code || '').trim();
+  if (!cleanEmail || !/^\d{6}$/.test(cleanCode)) {
+    return res.status(400).json({ error: 'Please enter your email and the 6-digit OTP code.' });
+  }
+
+  const db = await loadDB();
+  const now = Date.now();
+  const pending = (db.pendingSignups || []).find((p) => p.email === cleanEmail);
+  if (!pending || pending.exp < now) {
+    return res.status(400).json({ error: 'OTP has expired or was not found. Please request a new OTP.' });
+  }
+  if ((pending.attempts || 0) >= 5) {
+    db.pendingSignups = db.pendingSignups.filter((p) => p.email !== cleanEmail);
+    await saveDB(db);
+    return res.status(429).json({ error: 'Too many invalid OTP attempts. Please sign up again.' });
+  }
+  if (!verifyOtpHash(cleanCode, pending.otpHash, db.admin.secret)) {
+    pending.attempts = (pending.attempts || 0) + 1;
+    await saveDB(db);
+    return res.status(400).json({ error: 'Invalid OTP code. Please check your email and try again.' });
+  }
+
+  const duplicate = (db.users || []).find(
+    (u) => normalizePhone(u.phone) === pending.phone || (u.email && u.email.toLowerCase() === pending.email)
+  );
+  if (duplicate) {
+    db.pendingSignups = db.pendingSignups.filter((p) => p.email !== cleanEmail);
+    await saveDB(db);
+    return res.status(400).json({ error: 'An account with this phone or email already exists.' });
+  }
+
+  const user = {
+    id: `usr-${Date.now()}`,
+    name: pending.name,
+    phone: pending.phone,
+    email: pending.email,
+    emailVerified: true,
+    verificationCode: '',
+    verificationCodeExp: 0,
+    verificationAttempts: 0,
+    otpLastSentAt: pending.lastSentAt,
+    tokenVersion: 1,
+    passwordHash: pending.passwordHash,
     address: '',
     city: '',
     pincode: '',
@@ -869,35 +932,18 @@ app.post('/api/auth/signup', otpRequestRateLimit, async (req, res) => {
     createdAt: new Date().toISOString(),
   };
 
-  let verificationEmail = null;
-  if (user.email) {
-    verificationEmail = await sendActivityEmail({
-      to: user.email,
-      customerName: user.name,
-      badge: 'Email Verification',
-      title: 'Verify Your Email Address',
-      highlightCode: verificationOtp,
-      details: [
-        `Enter this 6-digit code in My Account to verify <strong>${user.email}</strong>.`,
-        `This code expires in 10 minutes. Phone registered: ${user.phone}`,
-      ],
-      settings: db.settings,
-    });
-  }
-  addUserActivity(
-    user,
-    'Account Created',
-    `Signed up with ${user.phone}${user.email ? ` & ${user.email}` : ''}`,
-    ''
-  );
-
+  addUserActivity(user, 'Account Verified & Created', `Verified ${user.email} & ${user.phone}`, '');
   db.users = [user, ...(db.users || [])];
+  db.pendingSignups = (db.pendingSignups || []).filter((p) => p.email !== cleanEmail);
   await saveDB(db);
+
   const token = signToken(user.phone, db.admin.secret, 'customer', user.id, user.tokenVersion);
-  res.status(201).json({
-    token,
-    user: sanitizeUser(user),
-    verificationEmail: safeEmailResponse(verificationEmail),
+  res.status(201).json({ token, user: sanitizeUser(user) });
+});
+
+app.post('/api/auth/signup', (_req, res) => {
+  return res.status(400).json({
+    error: 'OTP verification is required before account creation. Please verify your email OTP.',
   });
 });
 
