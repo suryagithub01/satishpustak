@@ -55,7 +55,7 @@ app.use((_req, res, next) => {
   res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self' 'unsafe-inline' https://checkout.razorpay.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.public.blob.vercel-storage.com https://*.openstreetmap.org https://www.google-analytics.com https://www.googletagmanager.com; frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://www.openstreetmap.org https://maps.google.com https://www.google.com; connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com https://checkout.razorpay.com https://www.google-analytics.com https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com;"
+    "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; script-src 'self' 'unsafe-inline' https://checkout.razorpay.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.public.blob.vercel-storage.com https://*.openstreetmap.org https://www.google-analytics.com https://www.googletagmanager.com; frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://www.openstreetmap.org https://maps.google.com https://www.google.com; connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com https://checkout.razorpay.com https://www.google-analytics.com https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com;"
   );
   next();
 });
@@ -122,6 +122,11 @@ const quoteRateLimit = createRateLimiter({
   max: 10,
   keyPrefix: 'quote',
 });
+const orderRateLimit = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 12,
+  keyPrefix: 'order',
+});
 app.use(express.json({ limit: '5mb' }));
 app.use('/uploads', express.static(UPLOADS_DIR));
 
@@ -133,15 +138,48 @@ app.use('/api', (_req, res, next) => {
   next();
 });
 
+const ALLOWED_IMAGE_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
+// Verify actual file magic bytes so spoofed MIME types or SVG/HTML payloads are rejected
+function detectVerifiedImage(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 12) return null;
+  // JPEG: FF D8 FF
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+    return { mime: 'image/jpeg', ext: '.jpg' };
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buffer[0] === 0x89 &&
+    buffer[1] === 0x50 &&
+    buffer[2] === 0x4e &&
+    buffer[3] === 0x47 &&
+    buffer[4] === 0x0d &&
+    buffer[5] === 0x0a &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0x0a
+  ) {
+    return { mime: 'image/png', ext: '.png' };
+  }
+  // WebP: "RIFF" .... "WEBP"
+  if (
+    buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return { mime: 'image/webp', ext: '.webp' };
+  }
+  return null;
+}
+
 // Memory storage so uploaded images go straight to permanent Vercel Blob (or local disk)
 const upload = multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: 5 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
-    if (file.mimetype && file.mimetype.startsWith('image/')) {
+    const mime = String(file.mimetype || '').toLowerCase();
+    if (ALLOWED_IMAGE_MIMES.has(mime)) {
       cb(null, true);
     } else {
-      cb(new Error('Only image files are allowed'));
+      cb(new Error('Only JPEG, PNG, and WebP images are allowed'));
     }
   },
 });
@@ -475,9 +513,12 @@ app.post('/api/booklist-quotes', quoteRateLimit, upload.single('photo'), async (
   }
   let imageUrl = '';
   if (req.file) {
-    const ext = path.extname(req.file.originalname || '.jpg').toLowerCase() || '.jpg';
-    const fname = `booklist-${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`;
-    imageUrl = await savePublicFile('booklists', fname, req.file.buffer, req.file.mimetype);
+    const verified = detectVerifiedImage(req.file.buffer);
+    if (!verified) {
+      return res.status(400).json({ error: 'Invalid image file. Only genuine JPEG, PNG, or WebP photos are allowed.' });
+    }
+    const fname = `booklist-${crypto.randomUUID()}${verified.ext}`;
+    imageUrl = await savePublicFile('booklists', fname, req.file.buffer, verified.mime);
   }
   const db = await loadDB();
   const quote = {
@@ -595,7 +636,7 @@ function computeOrderTotals(db, items, couponCode, deliveryType = 'delivery', de
   };
 }
 
-app.post('/api/payments/razorpay/order', requireCustomer, async (req, res) => {
+app.post('/api/payments/razorpay/order', orderRateLimit, requireCustomer, async (req, res) => {
   if (!req.customer.emailVerified) {
     return res.status(403).json({ error: 'Please verify your email OTP before paying.', code: 'EMAIL_NOT_VERIFIED' });
   }
@@ -655,7 +696,7 @@ app.post('/api/payments/razorpay/order', requireCustomer, async (req, res) => {
   }
 });
 
-app.post('/api/orders', requireCustomer, async (req, res) => {
+app.post('/api/orders', orderRateLimit, requireCustomer, async (req, res) => {
   if (!req.customer.emailVerified) {
     return res.status(403).json({
       error: 'Please verify your email OTP before placing an order.',
@@ -756,8 +797,8 @@ app.post('/api/orders', requireCustomer, async (req, res) => {
   loggedInUser.preferredPayment = paymentMethod || loggedInUser.preferredPayment || 'COD';
 
   const order = {
-    id: `ord-${seq}`,
-    orderNumber: `SPB-${seq}`,
+    id: `ord-${crypto.randomUUID()}`,
+    orderNumber: `SPB-${seq}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
     userId: loggedInUser.id,
     customerName: resolvedName,
     customerEmail: resolvedEmail,
@@ -1320,9 +1361,12 @@ app.post('/api/admin/upload', requireAdmin, upload.single('image'), async (req, 
   if (!req.file) {
     return res.status(400).json({ error: 'No image file uploaded.' });
   }
-  const ext = path.extname(req.file.originalname || '.jpg').toLowerCase() || '.jpg';
-  const fname = `media-${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`;
-  const url = await savePublicFile('media', fname, req.file.buffer, req.file.mimetype);
+  const verified = detectVerifiedImage(req.file.buffer);
+  if (!verified) {
+    return res.status(400).json({ error: 'Invalid image file. Only genuine JPEG, PNG, or WebP images are allowed.' });
+  }
+  const fname = `media-${crypto.randomUUID()}${verified.ext}`;
+  const url = await savePublicFile('media', fname, req.file.buffer, verified.mime);
   res.json({ url });
 });
 
@@ -1419,13 +1463,12 @@ app.post('/api/admin/import-image-url', requireAdmin, async (req, res) => {
     if (buf.length === 0 || buf.length > 5 * 1024 * 1024) {
       return res.status(400).json({ error: 'Image is empty or exceeds 5 MB limit.' });
     }
-    const ext = contentType.includes('png')
-      ? '.png'
-      : contentType.includes('webp')
-        ? '.webp'
-        : '.jpg';
-    const fname = `barcode-${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`;
-    const savedUrl = await savePublicFile('media', fname, buf, contentType.split(';')[0]);
+    const verified = detectVerifiedImage(buf);
+    if (!verified) {
+      return res.status(400).json({ error: 'Remote file is not a valid JPEG, PNG, or WebP image.' });
+    }
+    const fname = `barcode-${crypto.randomUUID()}${verified.ext}`;
+    const savedUrl = await savePublicFile('media', fname, buf, verified.mime);
     res.json({ url: savedUrl });
   } catch {
     res.status(400).json({ error: 'Failed to import image from URL.' });
@@ -1641,10 +1684,13 @@ app.post('/api/admin/ai-scan-product', requireAdmin, upload.single('image'), asy
     });
   }
 
+  const verified = detectVerifiedImage(req.file.buffer);
+  if (!verified) {
+    return res.status(400).json({ error: 'Invalid image file. Only genuine JPEG, PNG, or WebP photos are allowed.' });
+  }
   const sku = String(req.body?.sku || '').trim();
-  const ext = path.extname(req.file.originalname || '.jpg').toLowerCase() || '.jpg';
-  const fname = `ai-prod-${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`;
-  const savedImageUrl = await savePublicFile('media', fname, req.file.buffer, req.file.mimetype);
+  const fname = `ai-prod-${crypto.randomUUID()}${verified.ext}`;
+  const savedImageUrl = await savePublicFile('media', fname, req.file.buffer, verified.mime);
 
   const catList = (db.categories || []).map((c) => `${c.id} (${c.name})`).join(', ');
   const prompt = [
@@ -1671,7 +1717,7 @@ app.post('/api/admin/ai-scan-product', requireAdmin, upload.single('image'), asy
       input: [
         {
           type: 'image',
-          mime_type: req.file.mimetype || 'image/jpeg',
+          mime_type: verified.mime,
           data: req.file.buffer.toString('base64'),
         },
         {

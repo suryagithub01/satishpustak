@@ -23,6 +23,7 @@ import {
   Heart,
 } from 'lucide-react';
 import { formatINR, buildWhatsAppChatUrl, buildWhatsAppProductUrl, getProductSlug, slugify } from '../utils/api';
+import LegalPolicyModal from './LegalPolicyModal';
 
 const ICON_MAP = {
   BookOpen,
@@ -51,6 +52,7 @@ export default function Storefront({
 }) {
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [sortBy, setSortBy] = useState('featured');
+  const [activePolicy, setActivePolicy] = useState(null);
 
   useEffect(() => {
     if (!selectedCategorySlug) {
@@ -799,10 +801,30 @@ export default function Storefront({
             </div>
           </div>
         </div>
-        <div className="border-t border-[#EFE8DC] bg-[#FAF7F2] py-4 text-center text-xs text-[#8A8175]">
+        <div className="border-t border-[#EFE8DC] bg-[#FAF7F2] px-4 py-4 text-center text-xs text-[#8A8175]">
+          <div className="mb-2 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 font-medium text-[#57534E]">
+            <button onClick={() => setActivePolicy('privacy')} className="hover:text-[#D96B27] hover:underline">
+              Privacy Policy
+            </button>
+            <span aria-hidden="true">•</span>
+            <button onClick={() => setActivePolicy('terms')} className="hover:text-[#D96B27] hover:underline">
+              Terms of Service
+            </button>
+            <span aria-hidden="true">•</span>
+            <button onClick={() => setActivePolicy('refund')} className="hover:text-[#D96B27] hover:underline">
+              Refund &amp; Cancellation Policy
+            </button>
+          </div>
           © {new Date().getFullYear()} {(settings.shopName || 'Satish Pustak Bhandar').trim()}. All rights reserved.
         </div>
       </footer>
+
+      <LegalPolicyModal
+        activePolicy={activePolicy}
+        onSelectPolicy={setActivePolicy}
+        onClose={() => setActivePolicy(null)}
+        settings={settings}
+      />
 
       {/* FLOATING WHATSAPP BUTTON */}
       <a
