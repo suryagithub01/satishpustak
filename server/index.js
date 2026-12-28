@@ -6,7 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
-import webpush from 'web-push';
+import * as webpushModule from 'web-push';
+const webpush = webpushModule.default || webpushModule;
 import { loadDB, saveDB, savePublicFile, hashPassword, verifyPassword, createSeedData } from './db.js';
 import { sendOrderConfirmationEmail, sendPromoEmail, sendActivityEmail } from './mailer.js';
 
