@@ -526,7 +526,7 @@ function verifyRazorpaySignature(orderId, paymentId, signature, keySecret) {
   return crypto.timingSafeEqual(expectedBuf, actualBuf);
 }
 
-function computeOrderTotals(db, items, couponCode, deliveryType = 'delivery') {
+function computeOrderTotals(db, items, couponCode, deliveryType = 'delivery', deliveryAreaId = '') {
   if (!Array.isArray(items) || items.length === 0) {
     return { error: 'Your cart is empty.' };
   }
@@ -558,12 +558,25 @@ function computeOrderTotals(db, items, couponCode, deliveryType = 'delivery') {
   }
   const discount = couponResult.discount || 0;
   const discountedSubtotal = Math.max(0, subtotal - discount);
+
+  const areas = Array.isArray(db.settings?.deliveryAreas) ? db.settings.deliveryAreas : [];
+  const matchedArea =
+    deliveryType === 'delivery' && deliveryAreaId
+      ? areas.find((a) => String(a.id) === String(deliveryAreaId))
+      : null;
+
+  const effectiveCharge = matchedArea ? Math.max(0, Number(matchedArea.charge) || 0) : (db.settings.deliveryCharge ?? 40);
+  const effectiveFreeAbove =
+    matchedArea && matchedArea.freeAbove !== '' && matchedArea.freeAbove !== null && matchedArea.freeAbove !== undefined
+      ? Math.max(0, Number(matchedArea.freeAbove) || 0)
+      : (db.settings.freeDeliveryAbove ?? 499);
+
   const deliveryCharge =
     deliveryType === 'pickup'
       ? 0
-      : discountedSubtotal >= (db.settings.freeDeliveryAbove ?? 499)
+      : effectiveFreeAbove > 0 && discountedSubtotal >= effectiveFreeAbove
         ? 0
-        : (db.settings.deliveryCharge ?? 40);
+        : effectiveCharge;
   const total = discountedSubtotal + deliveryCharge;
 
   return {
@@ -572,6 +585,7 @@ function computeOrderTotals(db, items, couponCode, deliveryType = 'delivery') {
     discount,
     couponCode: couponResult.coupon ? couponResult.coupon.code : '',
     deliveryCharge,
+    deliveryAreaName: matchedArea ? matchedArea.name : '',
     total,
   };
 }
@@ -580,7 +594,7 @@ app.post('/api/payments/razorpay/order', requireCustomer, async (req, res) => {
   if (!req.customer.emailVerified) {
     return res.status(403).json({ error: 'Please verify your email OTP before paying.', code: 'EMAIL_NOT_VERIFIED' });
   }
-  const { items, couponCode, deliveryType } = req.body || {};
+  const { items, couponCode, deliveryType, deliveryAreaId } = req.body || {};
   const db = req.db;
   const { keyId, keySecret } = getRazorpayCredentials(db.settings);
   if (!keyId || !keySecret) {
@@ -591,7 +605,8 @@ app.post('/api/payments/razorpay/order', requireCustomer, async (req, res) => {
     db,
     items,
     couponCode,
-    deliveryType === 'pickup' ? 'pickup' : 'delivery'
+    deliveryType === 'pickup' ? 'pickup' : 'delivery',
+    deliveryAreaId || ''
   );
   if (totals.error) {
     return res.status(400).json({ error: totals.error });
@@ -648,6 +663,7 @@ app.post('/api/orders', requireCustomer, async (req, res) => {
     pincode,
     notes,
     deliveryType,
+    deliveryAreaId,
     paymentMethod,
     couponCode,
     items,
@@ -663,16 +679,30 @@ app.post('/api/orders', requireCustomer, async (req, res) => {
     return res.status(400).json({ error: 'Name, valid 10-digit mobile number, and delivery address are required.' });
   }
   const db = req.db;
+  const requestedPayment = paymentMethod || (db.settings?.codEnabled ? 'COD' : 'WhatsApp UPI');
+  if (requestedPayment === 'COD' && !db.settings?.codEnabled) {
+    return res.status(400).json({
+      error: 'Cash on Delivery is currently disabled. Please pay via UPI or Online Payment.',
+    });
+  }
   const loggedInUser = req.customer;
   const resolvedEmail = (loggedInUser.email || customerEmail || '').trim().toLowerCase();
   if (!resolvedEmail || !resolvedEmail.includes('@')) {
     return res.status(400).json({ error: 'A verified email address is required for order confirmation.' });
   }
-  const totals = computeOrderTotals(db, items, couponCode, resolvedDeliveryType);
+  const totals = computeOrderTotals(db, items, couponCode, resolvedDeliveryType, deliveryAreaId || '');
   if (totals.error) {
     return res.status(400).json({ error: totals.error });
   }
-  const { resolvedItems, subtotal, discount, couponCode: appliedCouponCode, deliveryCharge, total } = totals;
+  const {
+    resolvedItems,
+    subtotal,
+    discount,
+    couponCode: appliedCouponCode,
+    deliveryCharge,
+    deliveryAreaName,
+    total,
+  } = totals;
 
   if (paymentMethod === 'Razorpay') {
     const { keySecret } = getRazorpayCredentials(db.settings);
@@ -708,6 +738,7 @@ app.post('/api/orders', requireCustomer, async (req, res) => {
     customerEmail: resolvedEmail,
     phone: cleanP,
     deliveryType: resolvedDeliveryType,
+    deliveryArea: deliveryAreaName || '',
     address:
       resolvedDeliveryType === 'pickup'
         ? `Store Pickup (${db.settings?.address || 'Ekta chowk, Dalmianagar'})`
@@ -2256,6 +2287,23 @@ app.put('/api/admin/settings', requireAdmin, async (req, res) => {
   }
   if (body.deliveryCharge !== undefined) {
     db.settings.deliveryCharge = Math.max(0, Number(body.deliveryCharge) || 0);
+  }
+  if (body.codEnabled !== undefined) {
+    db.settings.codEnabled = Boolean(body.codEnabled);
+  }
+  if (Array.isArray(body.deliveryAreas)) {
+    db.settings.deliveryAreas = body.deliveryAreas
+      .map((a, idx) => ({
+        id: String(a?.id || `area-${Date.now()}-${idx}`).trim(),
+        name: String(a?.name || '').trim(),
+        pincode: String(a?.pincode || '').trim(),
+        charge: Math.max(0, Number(a?.charge) || 0),
+        freeAbove:
+          a?.freeAbove === '' || a?.freeAbove === null || a?.freeAbove === undefined
+            ? ''
+            : Math.max(0, Number(a.freeAbove) || 0),
+      }))
+      .filter((a) => a.name);
   }
   if (body.newPassword && String(body.newPassword).trim() !== '') {
     if (String(body.newPassword).trim().length < 8) {

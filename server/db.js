@@ -86,6 +86,8 @@ const DEFAULT_SETTINGS = {
   gstNumber: '',
   freeDeliveryAbove: 499,
   deliveryCharge: 40,
+  codEnabled: false,
+  deliveryAreas: [],
   announcementBanner:
     'Free Local Delivery on orders above ₹499  •  Instant WhatsApp Ordering & Gift Wrapping Available',
   upiId: 'satishpustak@upi',
@@ -370,6 +372,8 @@ export function createSeedData() {
 
 function normalizeDB(data) {
   data.settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
+  data.settings.codEnabled = Boolean(data.settings.codEnabled);
+  if (!Array.isArray(data.settings.deliveryAreas)) data.settings.deliveryAreas = [];
   if (data.admin) {
     data.admin.secret = DEFAULT_SECRET;
     if (!Number.isInteger(data.admin.tokenVersion)) data.admin.tokenVersion = 1;

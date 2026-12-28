@@ -25,6 +25,14 @@ export default function CheckoutModal({
   onOpenAccount,
   onUserVerified,
 }) {
+  const defaultPayMethod = settings.razorpayEnabled
+    ? 'Razorpay'
+    : settings.codEnabled
+      ? 'COD'
+      : 'WhatsApp UPI';
+
+  const deliveryAreas = Array.isArray(settings.deliveryAreas) ? settings.deliveryAreas : [];
+
   const [form, setForm] = useState({
     customerName: '',
     customerEmail: '',
@@ -32,14 +40,21 @@ export default function CheckoutModal({
     address: '',
     city: '',
     pincode: '',
+    deliveryAreaId: deliveryAreas[0]?.id || '',
     notes: '',
     accountPassword: '',
     deliveryType: 'delivery',
-    paymentMethod: 'COD',
+    paymentMethod: defaultPayMethod,
   });
 
   useEffect(() => {
     if (isOpen && user) {
+      const preferred =
+        user.preferredPayment &&
+        (user.preferredPayment !== 'COD' || settings.codEnabled) &&
+        (user.preferredPayment !== 'Razorpay' || settings.razorpayEnabled)
+          ? user.preferredPayment
+          : defaultPayMethod;
       setForm((prev) => ({
         ...prev,
         customerName: prev.customerName || user.name || '',
@@ -48,10 +63,11 @@ export default function CheckoutModal({
         address: prev.address || user.address || '',
         city: prev.city || user.city || '',
         pincode: prev.pincode || user.pincode || '',
-        paymentMethod: user.preferredPayment || prev.paymentMethod || 'COD',
+        deliveryAreaId: prev.deliveryAreaId || deliveryAreas[0]?.id || '',
+        paymentMethod: preferred,
       }));
     }
-  }, [isOpen, user]);
+  }, [isOpen, user, settings.codEnabled, settings.razorpayEnabled]);
   const [couponInput, setCouponInput] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState(null);
   const [couponError, setCouponError] = useState('');
@@ -70,13 +86,23 @@ export default function CheckoutModal({
   const subtotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const discount = appliedCoupon ? appliedCoupon.discount : 0;
   const discountedSubtotal = Math.max(0, subtotal - discount);
-  const freeAbove = settings.freeDeliveryAbove ?? 499;
+  const selectedArea =
+    form.deliveryType === 'delivery'
+      ? deliveryAreas.find((a) => String(a.id) === String(form.deliveryAreaId)) || null
+      : null;
+  const baseDeliveryCharge = selectedArea
+    ? Math.max(0, Number(selectedArea.charge) || 0)
+    : (settings.deliveryCharge ?? 40);
+  const freeAbove =
+    selectedArea && selectedArea.freeAbove !== '' && selectedArea.freeAbove !== null && selectedArea.freeAbove !== undefined
+      ? Math.max(0, Number(selectedArea.freeAbove) || 0)
+      : (settings.freeDeliveryAbove ?? 499);
   const deliveryCharge =
     form.deliveryType === 'pickup'
       ? 0
-      : discountedSubtotal >= freeAbove
+      : freeAbove > 0 && discountedSubtotal >= freeAbove
         ? 0
-        : (settings.deliveryCharge ?? 40);
+        : baseDeliveryCharge;
   const total = discountedSubtotal + deliveryCharge;
 
   const activeAmount = placedOrder ? placedOrder.total : total;
@@ -191,6 +217,7 @@ export default function CheckoutModal({
           body: JSON.stringify({
             couponCode: appliedCoupon ? appliedCoupon.code : '',
             deliveryType: form.deliveryType,
+            deliveryAreaId: form.deliveryAreaId || '',
             items: cart.map((c) => ({ productId: c.productId, quantity: c.quantity })),
           }),
         });
@@ -559,9 +586,9 @@ export default function CheckoutModal({
                       id: 'delivery',
                       title: 'Home Delivery',
                       sub:
-                        discountedSubtotal >= freeAbove
+                        freeAbove > 0 && discountedSubtotal >= freeAbove
                           ? 'FREE local delivery'
-                          : `${formatINR(settings.deliveryCharge ?? 40)} (Free above ${formatINR(freeAbove)})`,
+                          : `${formatINR(baseDeliveryCharge)}${freeAbove > 0 ? ` (Free above ${formatINR(freeAbove)})` : ''}`,
                     },
                     {
                       id: 'pickup',
@@ -600,6 +627,38 @@ export default function CheckoutModal({
                 </div>
               ) : (
                 <>
+                  {deliveryAreas.length > 0 && (
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-[#374151]">
+                        Select Delivery Area / Locality *
+                      </label>
+                      <select
+                        required
+                        value={form.deliveryAreaId}
+                        onChange={(e) => {
+                          const areaId = e.target.value;
+                          const areaObj = deliveryAreas.find((a) => String(a.id) === String(areaId));
+                          setForm((prev) => ({
+                            ...prev,
+                            deliveryAreaId: areaId,
+                            city: areaObj?.name || prev.city,
+                            pincode: areaObj?.pincode || prev.pincode,
+                          }));
+                        }}
+                        className="w-full rounded-xl border border-[#E2D9CB] bg-white px-3.5 py-2.5 text-sm font-medium text-[#1E3A5F] focus:border-[#1E3A5F] focus:outline-none"
+                      >
+                        <option value="">— Choose your area —</option>
+                        {deliveryAreas.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name}
+                            {a.pincode ? ` (${a.pincode})` : ''} —{' '}
+                            {Number(a.charge) === 0 ? 'FREE' : formatINR(a.charge)}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
                   <div>
                     <label className="mb-1 block text-xs font-semibold text-[#374151]">
                       Delivery Address *
@@ -659,10 +718,6 @@ export default function CheckoutModal({
                     <Tag className="h-3.5 w-3.5 text-[#D96B27]" />
                     Have a Promo Coupon?
                   </label>
-                  <span className="text-[11px] text-[#6B7280]">
-                    Try <strong className="text-[#D96B27]">WELCOME50</strong> or{' '}
-                    <strong className="text-[#D96B27]">FESTIVE10</strong>
-                  </span>
                 </div>
                 <div className="mt-2 flex gap-2">
                   <input
@@ -708,35 +763,46 @@ export default function CheckoutModal({
                 <label className="mb-1.5 block text-xs font-semibold text-[#374151]">
                   Payment Method
                 </label>
-                <div
-                  className={`grid gap-3 ${
-                    settings.razorpayEnabled ? 'grid-cols-1 sm:grid-cols-3' : 'grid-cols-2'
-                  }`}
-                >
-                  {[
+                {(() => {
+                  const methods = [
                     ...(settings.razorpayEnabled
                       ? [{ id: 'Razorpay', title: 'Pay Online', sub: 'UPI, Cards, NetBanking' }]
                       : []),
-                    { id: 'COD', title: 'Cash on Delivery', sub: 'Pay at your doorstep' },
+                    ...(settings.codEnabled
+                      ? [{ id: 'COD', title: 'Cash on Delivery', sub: 'Pay at your doorstep' }]
+                      : []),
                     { id: 'WhatsApp UPI', title: 'Scan UPI QR Code', sub: 'GPay / PhonePe / Paytm' },
-                  ].map((method) => (
-                    <button
-                      type="button"
-                      key={method.id}
-                      onClick={() => setForm({ ...form, paymentMethod: method.id })}
-                      className={`rounded-xl border px-3.5 py-2.5 text-left text-sm font-semibold transition ${
-                        form.paymentMethod === method.id
-                          ? 'border-[#1E3A5F] bg-[#1E3A5F]/5 text-[#1E3A5F]'
-                          : 'border-[#E2D9CB] text-[#4B5563] hover:bg-[#FAF7F2]'
+                  ];
+                  return (
+                    <div
+                      className={`grid gap-3 ${
+                        methods.length === 3
+                          ? 'grid-cols-1 sm:grid-cols-3'
+                          : methods.length === 2
+                            ? 'grid-cols-2'
+                            : 'grid-cols-1'
                       }`}
                     >
-                      {method.title}
-                      <span className="block text-[11px] font-normal text-[#6B7280]">
-                        {method.sub}
-                      </span>
-                    </button>
-                  ))}
-                </div>
+                      {methods.map((method) => (
+                        <button
+                          type="button"
+                          key={method.id}
+                          onClick={() => setForm({ ...form, paymentMethod: method.id })}
+                          className={`rounded-xl border px-3.5 py-2.5 text-left text-sm font-semibold transition ${
+                            form.paymentMethod === method.id
+                              ? 'border-[#1E3A5F] bg-[#1E3A5F]/5 text-[#1E3A5F]'
+                              : 'border-[#E2D9CB] text-[#4B5563] hover:bg-[#FAF7F2]'
+                          }`}
+                        >
+                          {method.title}
+                          <span className="block text-[11px] font-normal text-[#6B7280]">
+                            {method.sub}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Live UPI QR Preview */}

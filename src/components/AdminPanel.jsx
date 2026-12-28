@@ -106,6 +106,7 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const [newCategoryName, setNewCategoryName] = useState('');
+  const [newArea, setNewArea] = useState({ name: '', pincode: '', charge: '', freeAbove: '' });
   const [newPassword, setNewPassword] = useState('');
   const [testingEmail, setTestingEmail] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
@@ -2597,6 +2598,151 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
                     onChange={(e) => setSettings({ ...settings, deliveryCharge: e.target.value })}
                     className="w-full rounded-xl border border-[#E2D9CB] px-3.5 py-2 text-sm"
                   />
+                </div>
+
+                {/* Cash on Delivery (COD) ON/OFF Toggle */}
+                <div className="sm:col-span-2 flex items-center justify-between gap-4 rounded-xl border border-[#EAE2D6] bg-[#FAF7F2] px-4 py-3">
+                  <div>
+                    <div className="text-sm font-bold text-[#1E3A5F]">
+                      Cash on Delivery (COD)
+                    </div>
+                    <p className="text-xs text-[#6B7280]">
+                      {settings.codEnabled
+                        ? 'Enabled — customers can select Cash on Delivery at checkout.'
+                        : 'Disabled — customers must pay via UPI QR or Razorpay Online Payment.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(settings.codEnabled)}
+                    onClick={() =>
+                      setSettings({ ...settings, codEnabled: !settings.codEnabled })
+                    }
+                    className={`relative inline-flex h-7 w-13 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                      settings.codEnabled ? 'bg-emerald-600' : 'bg-gray-300'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                        settings.codEnabled ? 'translate-x-7' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* Area-Wise Delivery Charges */}
+                <div className="sm:col-span-2 rounded-xl border border-[#EAE2D6] bg-[#FAF7F2]/70 p-4 space-y-3">
+                  <div>
+                    <div className="text-sm font-bold text-[#1E3A5F]">
+                      Area-Wise Delivery Charges
+                    </div>
+                    <p className="text-xs text-[#6B7280]">
+                      Set custom delivery charges by locality/area (e.g., Dalmianagar ₹20, Dehri ₹30, Sasaram ₹60). Customers choose their area at checkout. Click &ldquo;Save Settings&rdquo; after changes.
+                    </p>
+                  </div>
+
+                  {(settings.deliveryAreas || []).length > 0 && (
+                    <div className="space-y-2">
+                      {(settings.deliveryAreas || []).map((area) => (
+                        <div
+                          key={area.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#E2D9CB] bg-white px-3.5 py-2.5 text-xs"
+                        >
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-bold text-[#1E3A5F]">{area.name}</span>
+                            {area.pincode && (
+                              <span className="rounded-md bg-[#FAF7F2] px-2 py-0.5 font-mono text-[11px] text-[#6B7280]">
+                                {area.pincode}
+                              </span>
+                            )}
+                            <span className="font-semibold text-emerald-700">
+                              Charge: {formatINR(area.charge)}
+                            </span>
+                            {area.freeAbove !== '' && area.freeAbove !== undefined && area.freeAbove !== null && (
+                              <span className="text-[#6B7280]">
+                                (Free above {formatINR(area.freeAbove)})
+                              </span>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSettings({
+                                ...settings,
+                                deliveryAreas: (settings.deliveryAreas || []).filter(
+                                  (a) => a.id !== area.id
+                                ),
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            Remove
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+                    <input
+                      type="text"
+                      value={newArea.name}
+                      onChange={(e) => setNewArea({ ...newArea, name: e.target.value })}
+                      placeholder="Area Name (e.g. Dalmianagar)"
+                      className="sm:col-span-4 rounded-xl border border-[#E2D9CB] bg-white px-3 py-2 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={newArea.pincode}
+                      onChange={(e) => setNewArea({ ...newArea, pincode: e.target.value })}
+                      placeholder="Pincode (optional)"
+                      className="sm:col-span-2 rounded-xl border border-[#E2D9CB] bg-white px-3 py-2 text-xs"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      value={newArea.charge}
+                      onChange={(e) => setNewArea({ ...newArea, charge: e.target.value })}
+                      placeholder="Charge ₹"
+                      className="sm:col-span-2 rounded-xl border border-[#E2D9CB] bg-white px-3 py-2 text-xs"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      value={newArea.freeAbove}
+                      onChange={(e) => setNewArea({ ...newArea, freeAbove: e.target.value })}
+                      placeholder="Free above ₹"
+                      className="sm:col-span-2 rounded-xl border border-[#E2D9CB] bg-white px-3 py-2 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const name = newArea.name.trim();
+                        if (!name) return showToast('Enter an area name first.');
+                        const entry = {
+                          id: `area-${Date.now()}`,
+                          name,
+                          pincode: newArea.pincode.trim(),
+                          charge: Math.max(0, Number(newArea.charge) || 0),
+                          freeAbove:
+                            newArea.freeAbove === ''
+                              ? ''
+                              : Math.max(0, Number(newArea.freeAbove) || 0),
+                        };
+                        setSettings({
+                          ...settings,
+                          deliveryAreas: [...(settings.deliveryAreas || []), entry],
+                        });
+                        setNewArea({ name: '', pincode: '', charge: '', freeAbove: '' });
+                      }}
+                      className="sm:col-span-2 inline-flex items-center justify-center gap-1 rounded-xl bg-[#1E3A5F] px-3 py-2 text-xs font-semibold text-white hover:bg-[#162C49]"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Add Area
+                    </button>
+                  </div>
                 </div>
 
                 <div className="sm:col-span-2">

@@ -1,8 +1,8 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
-import { CheckCircle2, Loader2 } from 'lucide-react';
+import { CheckCircle2, Loader2, ShoppingBag, ArrowRight } from 'lucide-react';
 import Navbar from './components/Navbar';
 import Storefront from './components/Storefront';
-import { apiFetch, getProductSlug, slugify, trackGaEvent } from './utils/api';
+import { apiFetch, formatINR, getProductSlug, slugify, trackGaEvent } from './utils/api';
 
 const ProductModal = lazy(() => import('./components/ProductModal'));
 const CartDrawer = lazy(() => import('./components/CartDrawer'));
@@ -324,6 +324,9 @@ export default function App() {
   }
 
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
+  const cartTotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
+  const freeAbove = settings.freeDeliveryAbove ?? 499;
+  const remainingForFree = Math.max(0, freeAbove - cartTotal);
   const categoryNameMap = Object.fromEntries(categories.map((c) => [c.id, c.name]));
 
   return (
@@ -499,8 +502,43 @@ export default function App() {
         )}
       </Suspense>
 
+      {/* Swiggy / E-commerce Style Floating Bottom Cart Bar */}
+      {cartCount > 0 && !cartOpen && !checkoutOpen && (
+        <div className="fixed bottom-4 left-1/2 z-40 w-[calc(100%-1.5rem)] max-w-lg -translate-x-1/2">
+          <button
+            type="button"
+            onClick={() => setCartOpen(true)}
+            className="flex w-full items-center justify-between gap-3 rounded-2xl border border-white/15 bg-[#1E3A5F] px-4 py-3 text-left text-white shadow-[0_14px_36px_-8px_rgba(20,39,64,0.65)] transition hover:bg-[#162C49] active:scale-[0.99] cursor-pointer"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#D96B27] text-white shadow-xs">
+                <ShoppingBag className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-sm font-bold leading-tight">
+                  <span>
+                    {cartCount} {cartCount === 1 ? 'Item' : 'Items'}
+                  </span>
+                  <span className="text-white/40">|</span>
+                  <span className="text-[#FDE6C4]">{formatINR(cartTotal)}</span>
+                </div>
+                <div className="mt-0.5 truncate text-[11px] text-[#CBD5E1]">
+                  {remainingForFree > 0
+                    ? `Add ${formatINR(remainingForFree)} more for FREE delivery`
+                    : 'FREE local delivery unlocked!'}
+                </div>
+              </div>
+            </div>
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white px-3.5 py-2 text-xs font-bold text-[#1E3A5F] shadow-xs">
+              View Cart
+              <ArrowRight className="h-3.5 w-3.5" />
+            </span>
+          </button>
+        </div>
+      )}
+
       {toast && (
-        <div className="fixed bottom-20 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full bg-[#1E3A5F] px-5 py-2.5 text-xs font-semibold text-white shadow-xl">
+        <div className="fixed bottom-24 left-1/2 z-50 flex -translate-x-1/2 items-center gap-2 rounded-full bg-[#1E3A5F] px-5 py-2.5 text-xs font-semibold text-white shadow-xl">
           <CheckCircle2 className="h-4 w-4 text-[#25D366]" />
           {toast}
         </div>
