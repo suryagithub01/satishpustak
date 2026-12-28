@@ -2868,6 +2868,24 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
 
                 <div className="sm:col-span-2">
                   <label className="mb-1 block text-xs font-semibold text-[#374151]">
+                    Google Books API Key (Optional — improves ISBN Book Barcode Auto-Fetch)
+                  </label>
+                  <input
+                    type="password"
+                    value={settings.googleBooksApiKey || ''}
+                    onChange={(e) =>
+                      setSettings({ ...settings, googleBooksApiKey: e.target.value })
+                    }
+                    placeholder="AIzaSy... (Free 1,000 lookups/day from Google Cloud Console)"
+                    className="w-full rounded-xl border border-[#E2D9CB] px-3.5 py-2 text-sm"
+                  />
+                  <p className="mt-1 text-[11px] text-[#6B7280]">
+                    Get a free key at Google Cloud Console → Enable <strong>Books API</strong> → Create API Key → paste here and click <strong>Save Settings</strong>.
+                  </p>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-xs font-semibold text-[#374151]">
                     Change Admin Password (leave blank to keep current)
                   </label>
                   <input

@@ -276,6 +276,7 @@ function sanitizeAdminSettings(settings = {}) {
     ...settings,
     smtpPass: settings.smtpPass ? SECRET_MASK : '',
     razorpayKeySecret: settings.razorpayKeySecret ? SECRET_MASK : '',
+    googleBooksApiKey: settings.googleBooksApiKey ? SECRET_MASK : '',
   };
 }
 
@@ -412,6 +413,7 @@ app.get('/api/store', async (_req, res) => {
     smtpPort,
     smtpFrom,
     razorpayKeySecret,
+    googleBooksApiKey,
     ...publicSettings
   } = db.settings || {};
   const rzpKeyId = (publicSettings.razorpayKeyId || process.env.RAZORPAY_KEY_ID || '').trim();
@@ -1456,8 +1458,8 @@ app.get('/api/admin/barcode-lookup/:code', requireAdmin, async (req, res) => {
   let source = '';
 
   if (isIsbn) {
-    // 1) Optional Google Books API (only if GOOGLE_BOOKS_API_KEY is configured; unauthenticated calls return 429)
-    const gbKey = (process.env.GOOGLE_BOOKS_API_KEY || '').trim();
+    // 1) Optional Google Books API (configured in Admin Settings or GOOGLE_BOOKS_API_KEY env var)
+    const gbKey = (db.settings?.googleBooksApiKey || process.env.GOOGLE_BOOKS_API_KEY || '').trim();
     if (gbKey) {
       const gb = await fetchJsonWithTimeout(
         `https://www.googleapis.com/books/v1/volumes?q=isbn:${encodeURIComponent(cleanCode)}&key=${encodeURIComponent(gbKey)}`
@@ -2428,7 +2430,7 @@ app.get('/api/admin/settings', requireAdmin, (req, res) => {
 
 app.get('/api/admin/database/export', requireAdmin, (req, res) => {
   const db = req.db;
-  const { smtpPass, razorpayKeySecret, ...safeSettings } = db.settings || {};
+  const { smtpPass, razorpayKeySecret, googleBooksApiKey, ...safeSettings } = db.settings || {};
   const payload = {
     exportedAt: new Date().toISOString(),
     settings: safeSettings,
@@ -2595,11 +2597,12 @@ app.put('/api/admin/settings', requireAdmin, async (req, res) => {
     'smtpFrom',
     'ga4MeasurementId',
     'gscVerificationCode',
+    'googleBooksApiKey',
   ];
   for (const f of fields) {
     if (body[f] === undefined) continue;
     const val = String(body[f]).trim();
-    if ((f === 'smtpPass' || f === 'razorpayKeySecret') && val === SECRET_MASK) {
+    if ((f === 'smtpPass' || f === 'razorpayKeySecret' || f === 'googleBooksApiKey') && val === SECRET_MASK) {
       continue;
     }
     db.settings[f] = val;

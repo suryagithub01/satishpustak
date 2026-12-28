@@ -102,6 +102,7 @@ const DEFAULT_SETTINGS = {
   smtpFrom: '',
   ga4MeasurementId: '',
   gscVerificationCode: '',
+  googleBooksApiKey: '',
 };
 
 export function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {
