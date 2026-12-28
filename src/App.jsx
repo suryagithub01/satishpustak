@@ -523,9 +523,11 @@ export default function App() {
                   <span className="text-[#FDE6C4]">{formatINR(cartTotal)}</span>
                 </div>
                 <div className="mt-0.5 truncate text-[11px] text-[#CBD5E1]">
-                  {remainingForFree > 0
-                    ? `Add ${formatINR(remainingForFree)} more for FREE delivery`
-                    : 'FREE local delivery unlocked!'}
+                  {settings.homeDeliveryEnabled === false
+                    ? 'FREE 15-min Store Pickup available'
+                    : remainingForFree > 0
+                      ? `Add ${formatINR(remainingForFree)} more for FREE delivery`
+                      : 'FREE local delivery unlocked!'}
                 </div>
               </div>
             </div>

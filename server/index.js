@@ -601,11 +601,15 @@ app.post('/api/payments/razorpay/order', requireCustomer, async (req, res) => {
     return res.status(400).json({ error: 'Razorpay is not configured yet in store settings.' });
   }
 
+  const resolvedDelType = deliveryType === 'pickup' ? 'pickup' : 'delivery';
+  if (resolvedDelType === 'delivery' && db.settings?.homeDeliveryEnabled === false) {
+    return res.status(400).json({ error: 'Home Delivery is currently disabled. Please choose Store Pickup.' });
+  }
   const totals = computeOrderTotals(
     db,
     items,
     couponCode,
-    deliveryType === 'pickup' ? 'pickup' : 'delivery',
+    resolvedDelType,
     deliveryAreaId || ''
   );
   if (totals.error) {
@@ -679,10 +683,26 @@ app.post('/api/orders', requireCustomer, async (req, res) => {
     return res.status(400).json({ error: 'Name, valid 10-digit mobile number, and delivery address are required.' });
   }
   const db = req.db;
-  const requestedPayment = paymentMethod || (db.settings?.codEnabled ? 'COD' : 'WhatsApp UPI');
+  if (resolvedDeliveryType === 'delivery' && db.settings?.homeDeliveryEnabled === false) {
+    return res.status(400).json({
+      error: 'Home Delivery is currently disabled. Please choose Store Pickup.',
+    });
+  }
+  const requestedPayment =
+    paymentMethod ||
+    (db.settings?.payOnStoreEnabled
+      ? 'Pay on Store'
+      : db.settings?.codEnabled
+        ? 'COD'
+        : 'WhatsApp UPI');
   if (requestedPayment === 'COD' && !db.settings?.codEnabled) {
     return res.status(400).json({
-      error: 'Cash on Delivery is currently disabled. Please pay via UPI or Online Payment.',
+      error: 'Cash on Delivery is currently disabled. Please choose another payment method.',
+    });
+  }
+  if (requestedPayment === 'Pay on Store' && db.settings?.payOnStoreEnabled === false) {
+    return res.status(400).json({
+      error: 'Pay on Store is currently disabled. Please choose another payment method.',
     });
   }
   const loggedInUser = req.customer;
@@ -746,13 +766,15 @@ app.post('/api/orders', requireCustomer, async (req, res) => {
     city: resolvedDeliveryType === 'pickup' ? '' : (city || '').trim(),
     pincode: resolvedDeliveryType === 'pickup' ? '' : (pincode || '').trim(),
     notes: (notes || '').trim(),
-    paymentMethod: paymentMethod || 'COD',
+    paymentMethod: requestedPayment,
     paymentStatus:
-      paymentMethod === 'Razorpay'
+      requestedPayment === 'Razorpay'
         ? 'Paid (Razorpay)'
-        : paymentMethod === 'WhatsApp UPI'
+        : requestedPayment === 'WhatsApp UPI'
           ? 'UPI Pending Verification'
-          : 'Pay on Delivery',
+          : requestedPayment === 'Pay on Store'
+            ? 'Pay on Store'
+            : 'Pay on Delivery',
     ...(paymentMethod === 'Razorpay'
       ? { razorpayOrderId, razorpayPaymentId }
       : {}),
@@ -2288,8 +2310,14 @@ app.put('/api/admin/settings', requireAdmin, async (req, res) => {
   if (body.deliveryCharge !== undefined) {
     db.settings.deliveryCharge = Math.max(0, Number(body.deliveryCharge) || 0);
   }
+  if (body.homeDeliveryEnabled !== undefined) {
+    db.settings.homeDeliveryEnabled = Boolean(body.homeDeliveryEnabled);
+  }
   if (body.codEnabled !== undefined) {
     db.settings.codEnabled = Boolean(body.codEnabled);
+  }
+  if (body.payOnStoreEnabled !== undefined) {
+    db.settings.payOnStoreEnabled = Boolean(body.payOnStoreEnabled);
   }
   if (Array.isArray(body.deliveryAreas)) {
     db.settings.deliveryAreas = body.deliveryAreas

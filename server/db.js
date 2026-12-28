@@ -86,7 +86,9 @@ const DEFAULT_SETTINGS = {
   gstNumber: '',
   freeDeliveryAbove: 499,
   deliveryCharge: 40,
+  homeDeliveryEnabled: true,
   codEnabled: false,
+  payOnStoreEnabled: true,
   deliveryAreas: [],
   announcementBanner:
     'Free Local Delivery on orders above ₹499  •  Instant WhatsApp Ordering & Gift Wrapping Available',
@@ -372,7 +374,9 @@ export function createSeedData() {
 
 function normalizeDB(data) {
   data.settings = { ...DEFAULT_SETTINGS, ...(data.settings || {}) };
+  data.settings.homeDeliveryEnabled = data.settings.homeDeliveryEnabled !== false;
   data.settings.codEnabled = Boolean(data.settings.codEnabled);
+  data.settings.payOnStoreEnabled = data.settings.payOnStoreEnabled !== false;
   if (!Array.isArray(data.settings.deliveryAreas)) data.settings.deliveryAreas = [];
   if (data.admin) {
     data.admin.secret = DEFAULT_SECRET;

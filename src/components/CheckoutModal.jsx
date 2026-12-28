@@ -25,11 +25,15 @@ export default function CheckoutModal({
   onOpenAccount,
   onUserVerified,
 }) {
+  const homeDeliveryOn = settings.homeDeliveryEnabled !== false;
+  const payOnStoreOn = settings.payOnStoreEnabled !== false;
   const defaultPayMethod = settings.razorpayEnabled
     ? 'Razorpay'
-    : settings.codEnabled
-      ? 'COD'
-      : 'WhatsApp UPI';
+    : payOnStoreOn
+      ? 'Pay on Store'
+      : settings.codEnabled
+        ? 'COD'
+        : 'WhatsApp UPI';
 
   const deliveryAreas = Array.isArray(settings.deliveryAreas) ? settings.deliveryAreas : [];
 
@@ -43,7 +47,7 @@ export default function CheckoutModal({
     deliveryAreaId: deliveryAreas[0]?.id || '',
     notes: '',
     accountPassword: '',
-    deliveryType: 'delivery',
+    deliveryType: homeDeliveryOn ? 'delivery' : 'pickup',
     paymentMethod: defaultPayMethod,
   });
 
@@ -52,6 +56,7 @@ export default function CheckoutModal({
       const preferred =
         user.preferredPayment &&
         (user.preferredPayment !== 'COD' || settings.codEnabled) &&
+        (user.preferredPayment !== 'Pay on Store' || payOnStoreOn) &&
         (user.preferredPayment !== 'Razorpay' || settings.razorpayEnabled)
           ? user.preferredPayment
           : defaultPayMethod;
@@ -64,10 +69,11 @@ export default function CheckoutModal({
         city: prev.city || user.city || '',
         pincode: prev.pincode || user.pincode || '',
         deliveryAreaId: prev.deliveryAreaId || deliveryAreas[0]?.id || '',
+        deliveryType: homeDeliveryOn ? prev.deliveryType : 'pickup',
         paymentMethod: preferred,
       }));
     }
-  }, [isOpen, user, settings.codEnabled, settings.razorpayEnabled]);
+  }, [isOpen, user, settings.codEnabled, settings.razorpayEnabled, homeDeliveryOn, payOnStoreOn]);
   const [couponInput, setCouponInput] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState(null);
   const [couponError, setCouponError] = useState('');
@@ -580,16 +586,20 @@ export default function CheckoutModal({
                 <label className="mb-1.5 block text-xs font-semibold text-[#374151]">
                   Delivery Option
                 </label>
-                <div className="grid grid-cols-2 gap-3">
+                <div className={`grid gap-3 ${homeDeliveryOn ? 'grid-cols-2' : 'grid-cols-1'}`}>
                   {[
-                    {
-                      id: 'delivery',
-                      title: 'Home Delivery',
-                      sub:
-                        freeAbove > 0 && discountedSubtotal >= freeAbove
-                          ? 'FREE local delivery'
-                          : `${formatINR(baseDeliveryCharge)}${freeAbove > 0 ? ` (Free above ${formatINR(freeAbove)})` : ''}`,
-                    },
+                    ...(homeDeliveryOn
+                      ? [
+                          {
+                            id: 'delivery',
+                            title: 'Home Delivery',
+                            sub:
+                              freeAbove > 0 && discountedSubtotal >= freeAbove
+                                ? 'FREE local delivery'
+                                : `${formatINR(baseDeliveryCharge)}${freeAbove > 0 ? ` (Free above ${formatINR(freeAbove)})` : ''}`,
+                          },
+                        ]
+                      : []),
                     {
                       id: 'pickup',
                       title: 'Store Pickup (FREE)',
@@ -768,6 +778,9 @@ export default function CheckoutModal({
                     ...(settings.razorpayEnabled
                       ? [{ id: 'Razorpay', title: 'Pay Online', sub: 'UPI, Cards, NetBanking' }]
                       : []),
+                    ...(payOnStoreOn
+                      ? [{ id: 'Pay on Store', title: 'Pay on Store', sub: 'Pay at shop counter' }]
+                      : []),
                     ...(settings.codEnabled
                       ? [{ id: 'COD', title: 'Cash on Delivery', sub: 'Pay at your doorstep' }]
                       : []),
@@ -776,8 +789,8 @@ export default function CheckoutModal({
                   return (
                     <div
                       className={`grid gap-3 ${
-                        methods.length === 3
-                          ? 'grid-cols-1 sm:grid-cols-3'
+                        methods.length >= 3
+                          ? 'grid-cols-1 sm:grid-cols-2'
                           : methods.length === 2
                             ? 'grid-cols-2'
                             : 'grid-cols-1'

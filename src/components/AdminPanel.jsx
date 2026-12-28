@@ -2359,7 +2359,7 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
 
                 <div className="sm:col-span-2">
                   <label className="mb-1 block text-xs font-semibold text-[#374151]">
-                    Top Announcement Banner
+                    Top Header Announcement Line (Shown above navbar — leave blank to hide)
                   </label>
                   <input
                     type="text"
@@ -2367,8 +2367,14 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
                     onChange={(e) =>
                       setSettings({ ...settings, announcementBanner: e.target.value })
                     }
+                    placeholder="e.g. Free Local Delivery above ₹499 • Instant WhatsApp Ordering"
                     className="w-full rounded-xl border border-[#E2D9CB] px-3.5 py-2 text-sm"
                   />
+                  {settings.announcementBanner && (
+                    <div className="mt-2 overflow-hidden rounded-lg bg-[#1E3A5F] px-3 py-1.5 text-center text-[11px] font-medium text-[#FAF7F2]">
+                      Preview: {settings.announcementBanner}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -2600,6 +2606,40 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
                   />
                 </div>
 
+                {/* Home Delivery ON/OFF Toggle */}
+                <div className="sm:col-span-2 flex items-center justify-between gap-4 rounded-xl border border-[#EAE2D6] bg-[#FAF7F2] px-4 py-3">
+                  <div>
+                    <div className="text-sm font-bold text-[#1E3A5F]">
+                      Home Delivery Option
+                    </div>
+                    <p className="text-xs text-[#6B7280]">
+                      {settings.homeDeliveryEnabled !== false
+                        ? 'Enabled — customers can choose Home Delivery or Store Pickup at checkout.'
+                        : 'Disabled — only Store Pickup (FREE) is shown at checkout.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={settings.homeDeliveryEnabled !== false}
+                    onClick={() =>
+                      setSettings({
+                        ...settings,
+                        homeDeliveryEnabled: !(settings.homeDeliveryEnabled !== false),
+                      })
+                    }
+                    className={`relative inline-flex h-7 w-13 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                      settings.homeDeliveryEnabled !== false ? 'bg-emerald-600' : 'bg-gray-300'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                        settings.homeDeliveryEnabled !== false ? 'translate-x-7' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+
                 {/* Cash on Delivery (COD) ON/OFF Toggle */}
                 <div className="sm:col-span-2 flex items-center justify-between gap-4 rounded-xl border border-[#EAE2D6] bg-[#FAF7F2] px-4 py-3">
                   <div>
@@ -2609,7 +2649,7 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
                     <p className="text-xs text-[#6B7280]">
                       {settings.codEnabled
                         ? 'Enabled — customers can select Cash on Delivery at checkout.'
-                        : 'Disabled — customers must pay via UPI QR or Razorpay Online Payment.'}
+                        : 'Disabled — Cash on Delivery is hidden at checkout.'}
                     </p>
                   </div>
                   <button
@@ -2626,6 +2666,40 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
                     <span
                       className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
                         settings.codEnabled ? 'translate-x-7' : 'translate-x-1'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                {/* Pay on Store ON/OFF Toggle */}
+                <div className="sm:col-span-2 flex items-center justify-between gap-4 rounded-xl border border-[#EAE2D6] bg-[#FAF7F2] px-4 py-3">
+                  <div>
+                    <div className="text-sm font-bold text-[#1E3A5F]">
+                      Pay on Store Option
+                    </div>
+                    <p className="text-xs text-[#6B7280]">
+                      {settings.payOnStoreEnabled !== false
+                        ? 'Enabled — customers can select "Pay on Store" and pay directly at the shop counter.'
+                        : 'Disabled — "Pay on Store" is hidden at checkout.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={settings.payOnStoreEnabled !== false}
+                    onClick={() =>
+                      setSettings({
+                        ...settings,
+                        payOnStoreEnabled: !(settings.payOnStoreEnabled !== false),
+                      })
+                    }
+                    className={`relative inline-flex h-7 w-13 shrink-0 cursor-pointer items-center rounded-full transition-colors ${
+                      settings.payOnStoreEnabled !== false ? 'bg-emerald-600' : 'bg-gray-300'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
+                        settings.payOnStoreEnabled !== false ? 'translate-x-7' : 'translate-x-1'
                       }`}
                     />
                   </button>
