@@ -1456,40 +1456,43 @@ app.get('/api/admin/barcode-lookup/:code', requireAdmin, async (req, res) => {
   let source = '';
 
   if (isIsbn) {
-    // 1) Try Google Books API (free, no key needed for low-volume admin lookups)
-    const gb = await fetchJsonWithTimeout(
-      `https://www.googleapis.com/books/v1/volumes?q=isbn:${encodeURIComponent(cleanCode)}`
-    );
-    const vol = gb?.items?.[0]?.volumeInfo;
-    if (vol?.title) {
-      const authors = Array.isArray(vol.authors) ? vol.authors.join(', ') : '';
-      const rawThumb =
-        vol.imageLinks?.large ||
-        vol.imageLinks?.medium ||
-        vol.imageLinks?.thumbnail ||
-        vol.imageLinks?.smallThumbnail ||
-        '';
-      const cover = rawThumb ? rawThumb.replace(/^http:\/\//i, 'https://').replace('&edge=curl', '') : '';
-      const highlights = [
-        authors ? `Author: ${authors}` : '',
-        vol.publisher ? `Publisher: ${vol.publisher}` : '',
-        vol.pageCount ? `${vol.pageCount} Pages` : '',
-        vol.publishedDate ? `Edition: ${vol.publishedDate}` : '',
-        `ISBN: ${cleanCode}`,
-      ].filter(Boolean);
-      suggestion = {
-        name: vol.subtitle ? `${vol.title} — ${vol.subtitle}` : vol.title,
-        sku: cleanCode,
-        categoryId: suggestCategoryId(db.categories, `${vol.title} ${(vol.categories || []).join(' ')}`, true),
-        description: String(vol.description || '').replace(/<[^>]+>/g, '').slice(0, 500),
-        highlights,
-        image: cover,
-        imageAlt: vol.title,
-      };
-      source = 'google-books';
+    // 1) Optional Google Books API (only if GOOGLE_BOOKS_API_KEY is configured; unauthenticated calls return 429)
+    const gbKey = (process.env.GOOGLE_BOOKS_API_KEY || '').trim();
+    if (gbKey) {
+      const gb = await fetchJsonWithTimeout(
+        `https://www.googleapis.com/books/v1/volumes?q=isbn:${encodeURIComponent(cleanCode)}&key=${encodeURIComponent(gbKey)}`
+      );
+      const vol = gb?.items?.[0]?.volumeInfo;
+      if (vol?.title) {
+        const authors = Array.isArray(vol.authors) ? vol.authors.join(', ') : '';
+        const rawThumb =
+          vol.imageLinks?.large ||
+          vol.imageLinks?.medium ||
+          vol.imageLinks?.thumbnail ||
+          vol.imageLinks?.smallThumbnail ||
+          '';
+        const cover = rawThumb ? rawThumb.replace(/^http:\/\//i, 'https://').replace('&edge=curl', '') : '';
+        const highlights = [
+          authors ? `Author: ${authors}` : '',
+          vol.publisher ? `Publisher: ${vol.publisher}` : '',
+          vol.pageCount ? `${vol.pageCount} Pages` : '',
+          vol.publishedDate ? `Edition: ${vol.publishedDate}` : '',
+          `ISBN: ${cleanCode}`,
+        ].filter(Boolean);
+        suggestion = {
+          name: vol.subtitle ? `${vol.title} — ${vol.subtitle}` : vol.title,
+          sku: cleanCode,
+          categoryId: suggestCategoryId(db.categories, `${vol.title} ${(vol.categories || []).join(' ')}`, true),
+          description: String(vol.description || '').replace(/<[^>]+>/g, '').slice(0, 500),
+          highlights,
+          image: cover,
+          imageAlt: vol.title,
+        };
+        source = 'google-books';
+      }
     }
 
-    // 2) Enrich or fallback with Open Library API (100% free)
+    // 2) Open Library Books API (100% free, no API key needed)
     if (!suggestion || !suggestion.image) {
       const ol = await fetchJsonWithTimeout(
         `https://openlibrary.org/api/books?bibkeys=ISBN:${encodeURIComponent(cleanCode)}&format=json&jscmd=data`
@@ -1514,13 +1517,43 @@ app.get('/api/admin/barcode-lookup/:code', requireAdmin, async (req, res) => {
               book.number_of_pages ? `${book.number_of_pages} Pages` : '',
               `ISBN: ${cleanCode}`,
             ].filter(Boolean),
-            image: olCover,
+            image: olCover || `https://covers.openlibrary.org/b/isbn/${encodeURIComponent(cleanCode)}-L.jpg?default=false`,
             imageAlt: book.title,
           };
           source = 'open-library';
         } else if (olCover) {
           suggestion.image = olCover;
         }
+      }
+    }
+
+    // 3) Fallback to Open Library Search API (catches ISBNs indexed under edition search)
+    if (!suggestion) {
+      const olSearch = await fetchJsonWithTimeout(
+        `https://openlibrary.org/search.json?isbn=${encodeURIComponent(cleanCode)}&limit=1`
+      );
+      const doc = olSearch?.docs?.[0];
+      if (doc?.title) {
+        const authors = Array.isArray(doc.author_name) ? doc.author_name.join(', ') : '';
+        const pub = Array.isArray(doc.publisher) ? doc.publisher[0] : '';
+        const cover = doc.cover_i
+          ? `https://covers.openlibrary.org/b/id/${doc.cover_i}-L.jpg`
+          : '';
+        suggestion = {
+          name: doc.title,
+          sku: cleanCode,
+          categoryId: suggestCategoryId(db.categories, doc.title, true),
+          description: `${doc.title}${authors ? ` by ${authors}` : ''}${pub ? ` (${pub})` : ''}.`,
+          highlights: [
+            authors ? `Author: ${authors}` : '',
+            pub ? `Publisher: ${pub}` : '',
+            doc.first_publish_year ? `Published: ${doc.first_publish_year}` : '',
+            `ISBN: ${cleanCode}`,
+          ].filter(Boolean),
+          image: cover,
+          imageAlt: doc.title,
+        };
+        source = 'open-library';
       }
     }
   } else {

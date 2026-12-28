@@ -464,9 +464,8 @@ export default function BarcodeScannerModal({
               ) : (
                 <div className="space-y-3">
                   <div className="text-xs text-[#4B5563]">
-                    <strong>Barcode scanned!</strong> This local item wasn&rsquo;t found in free
-                    online databases. You can still add it right now with the SKU pre-filled and
-                    snap a photo directly.
+                    <strong>Barcode captured!</strong> Free online databases don&rsquo;t list most
+                    Indian stationery / local items, but you can <strong>add it to your product listing right now</strong> with this barcode saved as SKU and upload a photo.
                   </div>
                   <div className="flex gap-2">
                     <button
@@ -475,7 +474,7 @@ export default function BarcodeScannerModal({
                       className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-[#D96B27] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#C15B1D]"
                     >
                       <Plus className="h-3.5 w-3.5" />
-                      Add Manually with SKU
+                      Add to Product List (SKU Ready)
                     </button>
                     <button
                       type="button"
