@@ -15,20 +15,34 @@ import { apiFetch, formatINR } from '../utils/api';
 const HEADER_ALIASES = {
   name: 'name',
   'product name': 'name',
+  'product title': 'name',
   title: 'name',
+  item: 'name',
+  'item name': 'name',
   sku: 'sku',
   'item code': 'sku',
+  'product code': 'sku',
   code: 'sku',
+  barcode: 'sku',
+  isbn: 'sku',
   category: 'category',
+  'category name': 'category',
   'category id': 'category',
   categoryid: 'category',
   price: 'price',
   'selling price': 'price',
+  'sale price': 'price',
+  'offer price': 'price',
+  'our price': 'price',
   rate: 'price',
   mrp: 'mrp',
+  'list price': 'mrp',
+  'original price': 'mrp',
   stock: 'stock',
   qty: 'stock',
   quantity: 'stock',
+  'stock qty': 'stock',
+  'available stock': 'stock',
   badge: 'badge',
   tag: 'badge',
   featured: 'featured',
@@ -37,11 +51,34 @@ const HEADER_ALIASES = {
   desc: 'description',
   highlights: 'highlights',
   specs: 'highlights',
+  features: 'highlights',
   image: 'image',
   'image url': 'image',
   imageurl: 'image',
+  'photo url': 'image',
   photo: 'image',
+  img: 'image',
 };
+
+function cleanHeaderKey(raw) {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, '') // strip "(₹)", "(INR)", "(optional)"
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function parseNumeric(val) {
+  if (typeof val === 'number') return Number.isFinite(val) ? val : NaN;
+  const cleaned = String(val ?? '')
+    .replace(/[₹,]/g, '')
+    .replace(/\b(rs\.?|inr)\b/gi, '')
+    .trim();
+  if (!cleaned) return NaN;
+  return Number(cleaned);
+}
 
 function parseCsvText(text) {
   const clean = String(text || '').replace(/^\uFEFF/, '');
@@ -94,7 +131,7 @@ function normalizeRows(rawObjects) {
     .map((obj, idx) => {
       const normalized = { __rowNum: idx + 2 };
       Object.entries(obj || {}).forEach(([k, v]) => {
-        const key = HEADER_ALIASES[String(k || '').trim().toLowerCase()];
+        const key = HEADER_ALIASES[cleanHeaderKey(k)];
         if (key) normalized[key] = typeof v === 'string' ? v.trim() : v;
       });
       return normalized;
@@ -121,6 +158,7 @@ export default function BulkUploadModal({
   const [rawRows, setRawRows] = useState([]);
   const [photoFiles, setPhotoFiles] = useState([]); // File[]
   const [mode, setMode] = useState('upsert'); // 'upsert' | 'skip-duplicates' | 'create-only'
+  const [autoCreateCategories, setAutoCreateCategories] = useState(true);
   const [parsing, setParsing] = useState(false);
   const [importing, setImporting] = useState(false);
   const [progressText, setProgressText] = useState('');
@@ -163,15 +201,22 @@ export default function BulkUploadModal({
     return rawRows.map((row) => {
       const name = String(row.name || '').trim();
       const sku = String(row.sku || '').trim();
-      const cat = resolveCategory(row.category);
-      const price = Number(row.price);
-      const mrp = Number(row.mrp) > 0 ? Number(row.mrp) : price;
-      const stock = Math.max(0, parseInt(row.stock, 10) || 0);
+      const rawCatName = String(row.category || '').trim();
+      const cat = resolveCategory(rawCatName);
+      const rawPrice = parseNumeric(row.price);
+      const rawMrp = parseNumeric(row.mrp);
+      const price = Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : rawMrp;
+      const mrp = Number.isFinite(rawMrp) && rawMrp > 0 ? rawMrp : price;
+      const parsedStock = parseNumeric(row.stock);
+      const stock = Number.isFinite(parsedStock) ? Math.max(0, Math.round(parsedStock)) : 0;
 
       let error = '';
       if (!name) error = 'Missing product name';
-      else if (!cat) error = `Unknown category "${row.category || ''}"`;
-      else if (!Number.isFinite(price) || price <= 0) error = 'Price must be > 0';
+      else if (!cat && (!autoCreateCategories || !rawCatName)) {
+        error = rawCatName ? `Unknown category "${rawCatName}"` : 'Missing category';
+      } else if (!Number.isFinite(price) || price <= 0) {
+        error = 'Price must be > 0';
+      }
 
       const skuKey = sku.toLowerCase();
       const isDuplicate = Boolean(skuKey && existingSkuSet.has(skuKey));
@@ -194,7 +239,9 @@ export default function BulkUploadModal({
         ...row,
         name,
         sku,
+        rawCatName,
         categoryObj: cat,
+        willCreateCategory: !cat && Boolean(autoCreateCategories && rawCatName),
         price,
         mrp,
         stock,
@@ -203,7 +250,7 @@ export default function BulkUploadModal({
         matchedPhoto,
       };
     });
-  }, [rawRows, categories, existingSkuSet, photoMap, mode]);
+  }, [rawRows, categories, existingSkuSet, photoMap, mode, autoCreateCategories]);
 
   const stats = useMemo(() => {
     let validNew = 0;
@@ -380,7 +427,8 @@ export default function BulkUploadModal({
           __rowNum: r.__rowNum,
           name: r.name,
           sku: r.sku,
-          categoryId: r.categoryObj.id,
+          categoryId: r.categoryObj?.id || '',
+          category: r.rawCatName || '',
           price: r.price,
           mrp: r.mrp,
           stock: r.stock,
@@ -400,7 +448,7 @@ export default function BulkUploadModal({
         setProgressText(`Importing products ${Math.min(i + chunk.length, payloadRows.length)} / ${payloadRows.length}...`);
         const res = await apiFetch('/api/admin/products/bulk', {
           method: 'POST',
-          body: JSON.stringify({ products: chunk, mode }),
+          body: JSON.stringify({ products: chunk, mode, autoCreateCategories }),
         });
         totals.created += res.created || 0;
         totals.updated += res.updated || 0;
@@ -590,18 +638,29 @@ export default function BulkUploadModal({
                   )}
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <label className="text-xs font-semibold text-[#57534E]">If SKU exists:</label>
-                  <select
-                    value={mode}
-                    onChange={(e) => setMode(e.target.value)}
-                    disabled={importing}
-                    className="rounded-lg border border-[#EAE2D6] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1E3A5F]"
-                  >
-                    <option value="upsert">Update price/stock (Recommended)</option>
-                    <option value="skip-duplicates">Skip duplicate SKU</option>
-                    <option value="create-only">Always create new</option>
-                  </select>
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-[#1E3A5F]">
+                    <input
+                      type="checkbox"
+                      checked={autoCreateCategories}
+                      onChange={(e) => setAutoCreateCategories(e.target.checked)}
+                      disabled={importing}
+                    />
+                    Auto-create missing categories
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <label className="text-xs font-semibold text-[#57534E]">If SKU exists:</label>
+                    <select
+                      value={mode}
+                      onChange={(e) => setMode(e.target.value)}
+                      disabled={importing}
+                      className="rounded-lg border border-[#EAE2D6] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#1E3A5F]"
+                    >
+                      <option value="upsert">Update price/stock (Recommended)</option>
+                      <option value="skip-duplicates">Skip duplicate SKU</option>
+                      <option value="create-only">Always create new</option>
+                    </select>
+                  </div>
                 </div>
               </div>
 
@@ -649,7 +708,14 @@ export default function BulkUploadModal({
                           {r.name || '—'}
                         </td>
                         <td className="px-3 py-2 font-mono text-[#57534E]">{r.sku || 'Auto'}</td>
-                        <td className="px-3 py-2 text-[#57534E]">{r.categoryObj?.name || r.category || '—'}</td>
+                        <td className="px-3 py-2 text-[#57534E]">
+                          {r.categoryObj?.name || r.category || '—'}
+                          {r.willCreateCategory && (
+                            <span className="ml-1.5 rounded bg-blue-100 px-1.5 py-0.5 text-[9px] font-bold text-blue-700">
+                              + New Cat
+                            </span>
+                          )}
+                        </td>
                         <td className="px-3 py-2 font-semibold">
                           {Number.isFinite(r.price) && r.price > 0 ? (
                             <>
