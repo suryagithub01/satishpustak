@@ -1882,7 +1882,7 @@ app.get('/api/admin/products/export-csv', requireAdmin, async (req, res) => {
 
 app.post('/api/admin/products/bulk', requireAdmin, async (req, res) => {
   const db = req.db;
-  const { products: incoming, mode = 'upsert' } = req.body || {};
+  const { products: incoming, mode = 'upsert', autoCreateCategories = false } = req.body || {};
 
   if (!Array.isArray(incoming) || incoming.length === 0) {
     return res.status(400).json({ error: 'Please provide at least one product to import.' });
@@ -1891,17 +1891,41 @@ app.post('/api/admin/products/bulk', requireAdmin, async (req, res) => {
     return res.status(400).json({ error: 'Maximum 500 products per batch. Split larger files into batches.' });
   }
 
-  const categories = db.categories || [];
-  const resolveCategoryId = (raw) => {
-    const key = String(raw || '').trim().toLowerCase();
-    if (!key) return null;
-    const match = categories.find(
-      (c) =>
-        String(c.id).toLowerCase() === key ||
-        String(c.slug || '').toLowerCase() === key ||
-        String(c.name || '').toLowerCase() === key
-    );
-    return match ? match.id : null;
+  if (!Array.isArray(db.categories)) db.categories = [];
+  const categories = db.categories;
+  const resolveOrCreateCategoryId = (rawId, rawName) => {
+    const candidates = [rawId, rawName].map((v) => String(v || '').trim()).filter(Boolean);
+    for (const c of candidates) {
+      const key = c.toLowerCase();
+      const match = categories.find(
+        (cat) =>
+          String(cat.id).toLowerCase() === key ||
+          String(cat.slug || '').toLowerCase() === key ||
+          String(cat.name || '').toLowerCase() === key
+      );
+      if (match) return match.id;
+    }
+    const newName = String(rawName || rawId || '').trim();
+    if (autoCreateCategories && newName) {
+      const slug = slugify(newName) || `cat-${Date.now()}`;
+      const newCat = {
+        id: `cat-${slug}-${Math.floor(100 + Math.random() * 900)}`,
+        name: newName,
+        slug,
+        icon: /book|exam|novel|guide/i.test(newName)
+          ? 'Bookmark'
+          : /pen|pencil|writing/i.test(newName)
+            ? 'PenTool'
+            : /art|craft|paint/i.test(newName)
+              ? 'Palette'
+              : /gift|hamper/i.test(newName)
+                ? 'Gift'
+                : 'BookOpen',
+      };
+      categories.push(newCat);
+      return newCat.id;
+    }
+    return null;
   };
 
   const existingBySku = new Map();
@@ -1917,13 +1941,22 @@ app.post('/api/admin/products/bulk', requireAdmin, async (req, res) => {
   const newProducts = [];
   const baseTs = Date.now();
 
+  const parseNum = (v) => {
+    if (typeof v === 'number') return Number.isFinite(v) ? v : NaN;
+    const cleaned = String(v ?? '').replace(/[₹,]/g, '').replace(/\b(rs\.?|inr)\b/gi, '').trim();
+    return cleaned ? Number(cleaned) : NaN;
+  };
+
   incoming.forEach((raw, idx) => {
     const rowNum = raw?.__rowNum || idx + 2;
     const name = String(raw?.name || '').trim();
-    const categoryId = resolveCategoryId(raw?.categoryId || raw?.category);
-    const price = Number(raw?.price);
-    const mrp = Number(raw?.mrp) > 0 ? Number(raw.mrp) : price;
-    const stock = Math.max(0, parseInt(raw?.stock, 10) || 0);
+    const categoryId = resolveOrCreateCategoryId(raw?.categoryId, raw?.category);
+    const rawPrice = parseNum(raw?.price);
+    const rawMrp = parseNum(raw?.mrp);
+    const price = Number.isFinite(rawPrice) && rawPrice > 0 ? rawPrice : rawMrp;
+    const mrp = Number.isFinite(rawMrp) && rawMrp > 0 ? rawMrp : price;
+    const parsedStock = parseNum(raw?.stock);
+    const stock = Number.isFinite(parsedStock) ? Math.max(0, Math.round(parsedStock)) : 0;
 
     if (!name) {
       errors.push({ row: rowNum, message: 'Missing product name.' });
