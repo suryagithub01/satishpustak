@@ -51,7 +51,7 @@ app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains; preload');
-  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
   res.setHeader(
     'Content-Security-Policy',
     "default-src 'self'; script-src 'self' 'unsafe-inline' https://checkout.razorpay.com https://www.googletagmanager.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.public.blob.vercel-storage.com https://*.openstreetmap.org https://www.google-analytics.com https://www.googletagmanager.com; frame-src 'self' https://api.razorpay.com https://checkout.razorpay.com https://www.openstreetmap.org https://maps.google.com https://www.google.com; connect-src 'self' https://api.razorpay.com https://lumberjack.razorpay.com https://checkout.razorpay.com https://www.google-analytics.com https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com;"
@@ -1319,6 +1319,276 @@ app.post('/api/admin/upload', requireAdmin, upload.single('image'), async (req, 
   const fname = `media-${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`;
   const url = await savePublicFile('media', fname, req.file.buffer, req.file.mimetype);
   res.json({ url });
+});
+
+// ==========================================
+// ADMIN BARCODE / ISBN LOOKUP & IMAGE IMPORT
+// ==========================================
+
+async function fetchJsonWithTimeout(url, timeoutMs = 5500) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'SatishPustakBhandar/1.0 (Admin Barcode Lookup)' },
+    });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function isSafeExternalImageUrl(rawUrl) {
+  try {
+    const parsed = new URL(String(rawUrl || '').trim());
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '::1' ||
+      host.endsWith('.local') ||
+      /^127\./.test(host) ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^169\.254\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+    ) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function suggestCategoryId(categories, hintText = '', isBook = false) {
+  const list = Array.isArray(categories) ? categories : [];
+  if (list.length === 0) return '';
+  const text = String(hintText || '').toLowerCase();
+  if (isBook) {
+    const bookCat = list.find((c) => /book|novel|guide|planner/i.test(`${c.name} ${c.slug}`));
+    if (bookCat) return bookCat.id;
+  }
+  const rules = [
+    [/notebook|register|diary|copy|pad|paper/i, /notebook|register/i],
+    [/pen|pencil|marker|highlighter|ink|gel/i, /pen|writing/i],
+    [/paint|brush|sketch|canvas|pastel|crayon|art|craft|colour|color/i, /art|craft/i],
+    [/geometry|calculator|ruler|compass|stapler|file|folder|school|office/i, /school|office/i],
+    [/gift|hamper|card|wrap|ribbon|box/i, /gift|hamper/i],
+    [/book|planner|atlas|dictionary|exam|ncert/i, /book|planner/i],
+  ];
+  for (const [hintRe, catRe] of rules) {
+    if (hintRe.test(text)) {
+      const matched = list.find((c) => catRe.test(`${c.name} ${c.slug}`));
+      if (matched) return matched.id;
+    }
+  }
+  return list[0].id;
+}
+
+app.post('/api/admin/import-image-url', requireAdmin, async (req, res) => {
+  const { url } = req.body || {};
+  if (!isSafeExternalImageUrl(url)) {
+    return res.status(400).json({ error: 'Invalid or unsafe image URL.' });
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7000);
+  try {
+    const imgRes = await fetch(String(url).trim().replace(/^http:\/\//i, 'https://'), {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'SatishPustakBhandar/1.0' },
+    });
+    if (!imgRes.ok) {
+      return res.status(400).json({ error: 'Could not download remote image.' });
+    }
+    const contentType = (imgRes.headers.get('content-type') || '').toLowerCase();
+    if (!contentType.startsWith('image/')) {
+      return res.status(400).json({ error: 'Remote URL did not return an image.' });
+    }
+    const arrBuf = await imgRes.arrayBuffer();
+    const buf = Buffer.from(arrBuf);
+    if (buf.length === 0 || buf.length > 5 * 1024 * 1024) {
+      return res.status(400).json({ error: 'Image is empty or exceeds 5 MB limit.' });
+    }
+    const ext = contentType.includes('png')
+      ? '.png'
+      : contentType.includes('webp')
+        ? '.webp'
+        : '.jpg';
+    const fname = `barcode-${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`;
+    const savedUrl = await savePublicFile('media', fname, buf, contentType.split(';')[0]);
+    res.json({ url: savedUrl });
+  } catch {
+    res.status(400).json({ error: 'Failed to import image from URL.' });
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
+app.get('/api/admin/barcode-lookup/:code', requireAdmin, async (req, res) => {
+  const rawCode = String(req.params.code || '').trim();
+  const cleanCode = rawCode.replace(/[\s-]+/g, '').toUpperCase();
+  if (!cleanCode || cleanCode.length < 4 || cleanCode.length > 32) {
+    return res.status(400).json({ error: 'Please scan or enter a valid barcode / ISBN.' });
+  }
+
+  const db = req.db;
+  const existing = (db.products || []).find((p) => {
+    const skuNorm = String(p.sku || '').replace(/[\s-]+/g, '').toUpperCase();
+    return skuNorm === cleanCode;
+  });
+  if (existing) {
+    return res.json({
+      found: true,
+      existsInStore: true,
+      source: 'store-db',
+      code: cleanCode,
+      product: existing,
+    });
+  }
+
+  const isIsbn = /^(97[89]\d{10}|\d{9}[\dX])$/.test(cleanCode);
+  let suggestion = null;
+  let source = '';
+
+  if (isIsbn) {
+    // 1) Try Google Books API (free, no key needed for low-volume admin lookups)
+    const gb = await fetchJsonWithTimeout(
+      `https://www.googleapis.com/books/v1/volumes?q=isbn:${encodeURIComponent(cleanCode)}`
+    );
+    const vol = gb?.items?.[0]?.volumeInfo;
+    if (vol?.title) {
+      const authors = Array.isArray(vol.authors) ? vol.authors.join(', ') : '';
+      const rawThumb =
+        vol.imageLinks?.large ||
+        vol.imageLinks?.medium ||
+        vol.imageLinks?.thumbnail ||
+        vol.imageLinks?.smallThumbnail ||
+        '';
+      const cover = rawThumb ? rawThumb.replace(/^http:\/\//i, 'https://').replace('&edge=curl', '') : '';
+      const highlights = [
+        authors ? `Author: ${authors}` : '',
+        vol.publisher ? `Publisher: ${vol.publisher}` : '',
+        vol.pageCount ? `${vol.pageCount} Pages` : '',
+        vol.publishedDate ? `Edition: ${vol.publishedDate}` : '',
+        `ISBN: ${cleanCode}`,
+      ].filter(Boolean);
+      suggestion = {
+        name: vol.subtitle ? `${vol.title} — ${vol.subtitle}` : vol.title,
+        sku: cleanCode,
+        categoryId: suggestCategoryId(db.categories, `${vol.title} ${(vol.categories || []).join(' ')}`, true),
+        description: String(vol.description || '').replace(/<[^>]+>/g, '').slice(0, 500),
+        highlights,
+        image: cover,
+        imageAlt: vol.title,
+      };
+      source = 'google-books';
+    }
+
+    // 2) Enrich or fallback with Open Library API (100% free)
+    if (!suggestion || !suggestion.image) {
+      const ol = await fetchJsonWithTimeout(
+        `https://openlibrary.org/api/books?bibkeys=ISBN:${encodeURIComponent(cleanCode)}&format=json&jscmd=data`
+      );
+      const book = ol?.[`ISBN:${cleanCode}`];
+      if (book?.title) {
+        const olCover = book.cover?.large || book.cover?.medium || book.cover?.small || '';
+        if (!suggestion) {
+          const authors = Array.isArray(book.authors) ? book.authors.map((a) => a.name).join(', ') : '';
+          const pub = Array.isArray(book.publishers) ? book.publishers[0]?.name : '';
+          suggestion = {
+            name: book.subtitle ? `${book.title} — ${book.subtitle}` : book.title,
+            sku: cleanCode,
+            categoryId: suggestCategoryId(db.categories, book.title, true),
+            description:
+              typeof book.notes === 'string'
+                ? book.notes.slice(0, 500)
+                : `${book.title}${authors ? ` by ${authors}` : ''}${pub ? ` (${pub})` : ''}.`,
+            highlights: [
+              authors ? `Author: ${authors}` : '',
+              pub ? `Publisher: ${pub}` : '',
+              book.number_of_pages ? `${book.number_of_pages} Pages` : '',
+              `ISBN: ${cleanCode}`,
+            ].filter(Boolean),
+            image: olCover,
+            imageAlt: book.title,
+          };
+          source = 'open-library';
+        } else if (olCover) {
+          suggestion.image = olCover;
+        }
+      }
+    }
+  } else {
+    // Non-ISBN stationery / product EAN-13 / UPC lookup
+    const opf = await fetchJsonWithTimeout(
+      `https://world.openproductsfacts.org/api/v2/product/${encodeURIComponent(cleanCode)}.json`
+    );
+    const prod = opf?.status === 1 ? opf.product : null;
+    if (prod?.product_name) {
+      const title = prod.brands
+        ? `${prod.brands} ${prod.product_name}`.trim()
+        : prod.product_name.trim();
+      suggestion = {
+        name: title,
+        sku: cleanCode,
+        categoryId: suggestCategoryId(db.categories, `${title} ${prod.categories || ''}`, false),
+        description: String(prod.generic_name || prod.categories || '').slice(0, 400),
+        highlights: [
+          prod.brands ? `Brand: ${prod.brands}` : '',
+          prod.quantity ? `Pack: ${prod.quantity}` : '',
+          `Barcode: ${cleanCode}`,
+        ].filter(Boolean),
+        image: prod.image_front_url || prod.image_url || '',
+        imageAlt: title,
+      };
+      source = 'open-products-facts';
+    }
+
+    if (!suggestion) {
+      const upc = await fetchJsonWithTimeout(
+        `https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(cleanCode)}`
+      );
+      const item = upc?.items?.[0];
+      if (item?.title) {
+        const img = Array.isArray(item.images) ? item.images.find((u) => /^https?:\/\//i.test(u)) || '' : '';
+        suggestion = {
+          name: item.title.trim(),
+          sku: cleanCode,
+          categoryId: suggestCategoryId(db.categories, `${item.title} ${item.category || ''}`, false),
+          description: String(item.description || '').slice(0, 450),
+          highlights: [
+            item.brand ? `Brand: ${item.brand}` : '',
+            item.model ? `Model: ${item.model}` : '',
+            `Barcode: ${cleanCode}`,
+          ].filter(Boolean),
+          image: img,
+          imageAlt: item.title.trim(),
+        };
+        source = 'upcitemdb';
+      }
+    }
+  }
+
+  res.json({
+    found: Boolean(suggestion),
+    existsInStore: false,
+    source: source || 'manual',
+    code: cleanCode,
+    suggestion: suggestion || {
+      name: '',
+      sku: cleanCode,
+      categoryId: db.categories?.[0]?.id || '',
+      description: '',
+      highlights: [],
+      image: '',
+      imageAlt: '',
+    },
+  });
 });
 
 // ==========================================

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   LayoutDashboard,
   Package,
@@ -37,11 +37,14 @@ import {
   VolumeX,
   CheckCheck,
   Star,
+  ScanBarcode,
 } from 'lucide-react';
 import { apiFetch, formatINR, buildWhatsAppCustomerUpdateUrl, buildWhatsAppChatUrl } from '../utils/api';
 import InvoiceModal from './InvoiceModal';
 import SupplierPoTab from './SupplierPoTab';
 import BulkUploadModal from './BulkUploadModal';
+
+const BarcodeScannerModal = lazy(() => import('./BarcodeScannerModal'));
 
 const ORDER_STATUSES = ['Pending', 'Confirmed', 'Packed', 'Shipped', 'Delivered', 'Cancelled'];
 
@@ -99,6 +102,7 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
   const [productSearch, setProductSearch] = useState('');
   const [editingProduct, setEditingProduct] = useState(null); // null | 'new' | product obj
   const [bulkUploadOpen, setBulkUploadOpen] = useState(false);
+  const [scannerOpen, setScannerOpen] = useState(false);
   const [exportingCsv, setExportingCsv] = useState(false);
   const [productForm, setProductForm] = useState({});
   const [uploadingImg, setUploadingImg] = useState(false);
@@ -373,6 +377,33 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
       highlights: '',
       active: true,
     });
+    setEditingProduct('new');
+  };
+
+  const openNewProductFromBarcode = (suggestion) => {
+    const imgUrl = suggestion?.image || '/images/products/notebooks-set.jpg';
+    const imgAlt = suggestion?.imageAlt || suggestion?.name || '';
+    setProductForm({
+      name: suggestion?.name || '',
+      sku: suggestion?.sku || '',
+      categoryId: suggestion?.categoryId || categories[0]?.id || '',
+      price: '',
+      mrp: '',
+      stock: 10,
+      image: imgUrl,
+      imageAlt: imgAlt,
+      images: buildImageSlots({ image: imgUrl, imageAlt: imgAlt }),
+      featured: false,
+      badge: '',
+      description: suggestion?.description || '',
+      seoTitle: '',
+      seoDescription: '',
+      highlights: Array.isArray(suggestion?.highlights)
+        ? suggestion.highlights.join('\n')
+        : String(suggestion?.highlights || ''),
+      active: true,
+    });
+    setTab('products');
     setEditingProduct('new');
   };
 
@@ -1089,6 +1120,14 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
+                  onClick={() => setScannerOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#1E3A5F] bg-[#1E3A5F] px-4 py-2.5 text-xs font-semibold text-white shadow-xs hover:bg-[#162C49]"
+                >
+                  <ScanBarcode className="h-4 w-4" />
+                  Scan Barcode
+                </button>
+                <button
+                  type="button"
                   onClick={() => {
                     setTab('products');
                     setBulkUploadOpen(true);
@@ -1316,6 +1355,14 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
                 >
                   <Download className="h-4 w-4" />
                   Export CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setScannerOpen(true)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-[#D96B27] bg-[#FDF4EB] px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-[#B4532A] hover:bg-[#D96B27] hover:text-white"
+                >
+                  <ScanBarcode className="h-4 w-4" />
+                  Scan Barcode
                 </button>
                 <button
                   type="button"
@@ -3438,6 +3485,20 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
           await Promise.all([loadAllAdminData(), onStoreMutated()]);
         }}
       />
+      <Suspense fallback={null}>
+        {scannerOpen && (
+          <BarcodeScannerModal
+            isOpen={scannerOpen}
+            onClose={() => setScannerOpen(false)}
+            onUseSuggestion={openNewProductFromBarcode}
+            onEditExisting={(prod) => {
+              setTab('products');
+              openEditProduct(prod);
+            }}
+            showToast={showToast}
+          />
+        )}
+      </Suspense>
     </div>
   );
 }
