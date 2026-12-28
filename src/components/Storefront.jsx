@@ -21,6 +21,9 @@ import {
   ShieldCheck,
   Upload,
   Heart,
+  Download,
+  Bell,
+  CheckCircle2,
 } from 'lucide-react';
 import { formatINR, buildWhatsAppChatUrl, buildWhatsAppProductUrl, getProductSlug, slugify } from '../utils/api';
 import LegalPolicyModal from './LegalPolicyModal';
@@ -49,6 +52,11 @@ export default function Storefront({
   onOpenBooklist,
   wishlist = [],
   onToggleWishlist,
+  isInstalledApp = false,
+  canPromptInstall = false,
+  onTriggerInstall,
+  pushSubscribed = false,
+  onEnablePush,
 }) {
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [sortBy, setSortBy] = useState('featured');
@@ -714,6 +722,39 @@ export default function Storefront({
                 GSTIN: {settings.gstNumber}
               </p>
             )}
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              {isInstalledApp ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  App Installed
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onTriggerInstall}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#1E3A5F] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-[#152B47] cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {canPromptInstall ? 'Install App' : 'Get Mobile App'}
+                </button>
+              )}
+              {isInstalledApp && !pushSubscribed && onEnablePush && (
+                <button
+                  type="button"
+                  onClick={onEnablePush}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-[#D96B27]/40 bg-[#FFF4EC] px-3 py-1.5 text-xs font-semibold text-[#D96B27] transition hover:bg-[#FFE8D6] cursor-pointer"
+                >
+                  <Bell className="h-3.5 w-3.5" />
+                  Enable Offer Alerts
+                </button>
+              )}
+              {isInstalledApp && pushSubscribed && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-[#EAE2D6] bg-[#FAF7F2] px-3 py-1.5 text-xs font-semibold text-[#1E3A5F]">
+                  <Bell className="h-3.5 w-3.5 text-[#D96B27]" />
+                  Alerts On
+                </span>
+              )}
+            </div>
           </div>
 
           <div className="space-y-2.5 text-sm text-[#4B5563]">

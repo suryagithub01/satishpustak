@@ -1,4 +1,4 @@
-const CACHE_NAME = 'spb-pwa-v1';
+const CACHE_NAME = 'spb-pwa-v2';
 const STATIC_ASSETS = [
   '/',
   '/manifest.webmanifest',
@@ -77,4 +77,47 @@ self.addEventListener('fetch', (event) => {
       )
     );
   }
+});
+
+// Receive Web Push broadcast messages sent from Admin Panel
+self.addEventListener('push', (event) => {
+  let data = { title: 'Satish Pustak Bhandar', body: 'You have a new store update!', url: '/' };
+  try {
+    if (event.data) {
+      const parsed = event.data.json();
+      data = { ...data, ...parsed };
+    }
+  } catch {
+    const text = event.data?.text?.();
+    if (text) data.body = text;
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(data.title || 'Satish Pustak Bhandar', {
+      body: data.body || '',
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
+      data: { url: data.url || '/' },
+      vibrate: [150, 75, 150],
+    })
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = event.notification?.data?.url || '/';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientsList) => {
+      for (const client of clientsList) {
+        if ('focus' in client) {
+          client.navigate(targetUrl).catch(() => {});
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
+    })
+  );
 });

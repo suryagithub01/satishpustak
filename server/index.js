@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
+import webpush from 'web-push';
 import { loadDB, saveDB, savePublicFile, hashPassword, verifyPassword, createSeedData } from './db.js';
 import { sendOrderConfirmationEmail, sendPromoEmail, sendActivityEmail } from './mailer.js';
 
@@ -126,6 +127,11 @@ const orderRateLimit = createRateLimiter({
   windowMs: 15 * 60 * 1000,
   max: 12,
   keyPrefix: 'order',
+});
+const pwaRateLimit = createRateLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 30,
+  keyPrefix: 'pwa',
 });
 app.use(express.json({ limit: '5mb' }));
 app.use('/uploads', express.static(UPLOADS_DIR));
@@ -406,11 +412,58 @@ function buildCustomersList(db) {
   return Array.from(map.values()).sort((a, b) => (b.totalSpent || 0) - (a.totalSpent || 0));
 }
 
+function buildPwaSummary(db) {
+  const installs = Array.isArray(db.pwaInstalls) ? db.pwaInstalls : [];
+  const subs = Array.isArray(db.pushSubscriptions) ? db.pushSubscriptions : [];
+  let mobileInstalls = 0;
+  let tabletInstalls = 0;
+  let desktopInstalls = 0;
+  for (const item of installs) {
+    if (item.deviceType === 'tablet') tabletInstalls++;
+    else if (item.deviceType === 'desktop') desktopInstalls++;
+    else mobileInstalls++;
+  }
+  const recentInstalls = [...installs]
+    .sort((a, b) => new Date(b.installedAt || 0) - new Date(a.installedAt || 0))
+    .slice(0, 20)
+    .map((item) => ({
+      deviceId: String(item.deviceId || '').slice(0, 8),
+      deviceType: item.deviceType || 'mobile',
+      platform: item.platform || 'Unknown',
+      installedAt: item.installedAt,
+      lastSeenAt: item.lastSeenAt || item.installedAt,
+    }));
+  return {
+    totalInstalls: installs.length,
+    mobileInstalls,
+    tabletInstalls,
+    desktopInstalls,
+    pushSubscribers: subs.length,
+    recentInstalls,
+  };
+}
+
+async function ensureVapidKeys(db) {
+  const envPub = (process.env.VAPID_PUBLIC_KEY || '').trim();
+  const envPriv = (process.env.VAPID_PRIVATE_KEY || '').trim();
+  if (envPub && envPriv) {
+    return { publicKey: envPub, privateKey: envPriv };
+  }
+  if (db.pwaVapid?.publicKey && db.pwaVapid?.privateKey) {
+    return db.pwaVapid;
+  }
+  const generated = webpush.generateVAPIDKeys();
+  db.pwaVapid = { publicKey: generated.publicKey, privateKey: generated.privateKey };
+  await saveDB(db);
+  return db.pwaVapid;
+}
+
 function buildDashboardData(db) {
   const validOrders = db.orders.filter((o) => o.status !== 'Cancelled');
   const totalRevenue = validOrders.reduce((sum, o) => sum + (o.total || 0), 0);
   const pendingOrders = db.orders.filter((o) => o.status === 'Pending').length;
   const lowStockProducts = db.products.filter((p) => p.stock <= 10);
+  const pwaSummary = buildPwaSummary(db);
 
   const statusCounts = {
     Pending: 0,
@@ -433,7 +486,10 @@ function buildDashboardData(db) {
       totalCategories: db.categories.length,
       lowStockCount: lowStockProducts.length,
       newQuotesCount: (db.booklistQuotes || []).filter((q) => q.status === 'New').length,
+      totalAppInstalls: pwaSummary.totalInstalls,
+      pushSubscribers: pwaSummary.pushSubscribers,
     },
+    pwaSummary,
     statusCounts,
     lowStockProducts,
     recentOrders: db.orders.slice(0, 6),
@@ -1346,7 +1402,197 @@ app.get('/api/admin/bootstrap', requireAdmin, (req, res) => {
     customers: buildCustomersList(db),
     suppliers: db.suppliers || [],
     purchaseOrders: db.purchaseOrders || [],
+    appNotifications: db.appNotifications || [],
   });
+});
+
+// ==========================================
+// PWA INSTALL TRACKING & PUSH NOTIFICATIONS
+// ==========================================
+
+app.post('/api/pwa/install', pwaRateLimit, async (req, res) => {
+  const rawId = String(req.body?.deviceId || '').trim();
+  if (rawId.length < 8 || rawId.length > 80 || !/^[a-zA-Z0-9_-]+$/.test(rawId)) {
+    return res.status(400).json({ error: 'Invalid device identifier.' });
+  }
+  const rawType = String(req.body?.deviceType || 'mobile').toLowerCase();
+  const deviceType = ['mobile', 'tablet', 'desktop'].includes(rawType) ? rawType : 'mobile';
+  const platform = String(req.body?.platform || 'Unknown').trim().slice(0, 60);
+  const now = new Date().toISOString();
+
+  const db = await loadDB();
+  const existing = db.pwaInstalls.find((i) => i.deviceId === rawId);
+  if (existing) {
+    existing.lastSeenAt = now;
+    existing.deviceType = deviceType;
+    if (platform) existing.platform = platform;
+  } else {
+    db.pwaInstalls.unshift({
+      deviceId: rawId,
+      deviceType,
+      platform,
+      installedAt: now,
+      lastSeenAt: now,
+    });
+    if (db.pwaInstalls.length > 5000) db.pwaInstalls = db.pwaInstalls.slice(0, 5000);
+  }
+  await saveDB(db);
+  res.json({ ok: true, totalInstalls: db.pwaInstalls.length });
+});
+
+app.get('/api/pwa/vapid-public-key', async (_req, res) => {
+  const db = await loadDB();
+  const vapid = await ensureVapidKeys(db);
+  res.json({ publicKey: vapid.publicKey });
+});
+
+app.post('/api/pwa/subscribe', pwaRateLimit, async (req, res) => {
+  const sub = req.body?.subscription;
+  const endpoint = String(sub?.endpoint || '').trim();
+  const p256dh = String(sub?.keys?.p256dh || '').trim();
+  const auth = String(sub?.keys?.auth || '').trim();
+  if (!endpoint.startsWith('https://') || !p256dh || !auth) {
+    return res.status(400).json({ error: 'Invalid push subscription.' });
+  }
+  const deviceId = String(req.body?.deviceId || '').trim().slice(0, 80);
+  const rawType = String(req.body?.deviceType || 'mobile').toLowerCase();
+  const deviceType = ['mobile', 'tablet', 'desktop'].includes(rawType) ? rawType : 'mobile';
+
+  const db = await loadDB();
+  const existing = db.pushSubscriptions.find((s) => s.endpoint === endpoint);
+  const now = new Date().toISOString();
+  if (existing) {
+    existing.keys = { p256dh, auth };
+    existing.deviceId = deviceId || existing.deviceId;
+    existing.deviceType = deviceType;
+    existing.updatedAt = now;
+  } else {
+    db.pushSubscriptions.unshift({
+      id: `ps-${crypto.randomUUID()}`,
+      deviceId,
+      deviceType,
+      endpoint,
+      keys: { p256dh, auth },
+      createdAt: now,
+    });
+    if (db.pushSubscriptions.length > 5000) {
+      db.pushSubscriptions = db.pushSubscriptions.slice(0, 5000);
+    }
+  }
+  await saveDB(db);
+  res.json({ ok: true });
+});
+
+app.get('/api/notifications', async (_req, res) => {
+  const db = await loadDB();
+  const activeList = (db.appNotifications || [])
+    .filter((n) => n.active !== false)
+    .slice(0, 10)
+    .map((n) => ({
+      id: n.id,
+      title: n.title,
+      message: n.message,
+      badge: n.badge || 'Update',
+      url: n.url || '/',
+      createdAt: n.createdAt,
+    }));
+  res.json({ notifications: activeList });
+});
+
+app.post('/api/admin/app-notifications', requireAdmin, async (req, res) => {
+  const title = String(req.body?.title || '').trim().slice(0, 120);
+  const message = String(req.body?.message || '').trim().slice(0, 500);
+  const badge = String(req.body?.badge || 'Offer').trim().slice(0, 30);
+  const rawUrl = String(req.body?.url || '/').trim();
+  const safeUrl = rawUrl.startsWith('/') ? rawUrl : '/';
+
+  if (!title || !message) {
+    return res.status(400).json({ error: 'Title and message are required.' });
+  }
+
+  const db = req.db;
+  const vapid = await ensureVapidKeys(db);
+  const contactEmail = (db.settings?.email || 'orders@satishpustakbhandar.in').trim();
+  const subject = contactEmail.includes('@') ? `mailto:${contactEmail}` : 'https://satish-pustak1.vercel.app';
+
+  const notif = {
+    id: `notif-${crypto.randomUUID()}`,
+    title,
+    message,
+    badge: badge || 'Offer',
+    url: safeUrl,
+    active: true,
+    pushSentCount: 0,
+    createdAt: new Date().toISOString(),
+  };
+
+  let pushSentCount = 0;
+  let pushFailedCount = 0;
+  const expiredEndpoints = new Set();
+
+  if (Array.isArray(db.pushSubscriptions) && db.pushSubscriptions.length > 0) {
+    webpush.setVapidDetails(subject, vapid.publicKey, vapid.privateKey);
+    const payload = JSON.stringify({
+      title: notif.title,
+      body: notif.message,
+      badge: notif.badge,
+      url: notif.url,
+    });
+    await Promise.all(
+      db.pushSubscriptions.map(async (sub) => {
+        try {
+          await webpush.sendNotification(
+            { endpoint: sub.endpoint, keys: sub.keys },
+            payload,
+            { TTL: 86400 }
+          );
+          pushSentCount++;
+        } catch (err) {
+          pushFailedCount++;
+          if (err?.statusCode === 404 || err?.statusCode === 410) {
+            expiredEndpoints.add(sub.endpoint);
+          }
+        }
+      })
+    );
+    if (expiredEndpoints.size > 0) {
+      db.pushSubscriptions = db.pushSubscriptions.filter((s) => !expiredEndpoints.has(s.endpoint));
+    }
+  }
+
+  notif.pushSentCount = pushSentCount;
+  db.appNotifications.unshift(notif);
+  if (db.appNotifications.length > 100) {
+    db.appNotifications = db.appNotifications.slice(0, 100);
+  }
+  await saveDB(db);
+  res.status(201).json({
+    notification: notif,
+    pushSentCount,
+    pushFailedCount,
+    totalSubscribers: db.pushSubscriptions.length,
+    pwaSummary: buildPwaSummary(db),
+  });
+});
+
+app.patch('/api/admin/app-notifications/:id', requireAdmin, async (req, res) => {
+  const db = req.db;
+  const notif = (db.appNotifications || []).find((n) => n.id === req.params.id);
+  if (!notif) return res.status(404).json({ error: 'Notification not found.' });
+  if (typeof req.body?.active === 'boolean') notif.active = req.body.active;
+  await saveDB(db);
+  res.json({ notification: notif });
+});
+
+app.delete('/api/admin/app-notifications/:id', requireAdmin, async (req, res) => {
+  const db = req.db;
+  const before = (db.appNotifications || []).length;
+  db.appNotifications = (db.appNotifications || []).filter((n) => n.id !== req.params.id);
+  if (db.appNotifications.length === before) {
+    return res.status(404).json({ error: 'Notification not found.' });
+  }
+  await saveDB(db);
+  res.json({ ok: true });
 });
 
 app.get('/api/admin/dashboard', requireAdmin, (req, res) => {

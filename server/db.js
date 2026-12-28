@@ -393,6 +393,10 @@ function normalizeDB(data) {
   if (!Array.isArray(data.pendingSignups)) data.pendingSignups = [];
   if (!Array.isArray(data.suppliers)) data.suppliers = [];
   if (!Array.isArray(data.purchaseOrders)) data.purchaseOrders = [];
+  if (!Array.isArray(data.pwaInstalls)) data.pwaInstalls = [];
+  if (!Array.isArray(data.pushSubscriptions)) data.pushSubscriptions = [];
+  if (!Array.isArray(data.appNotifications)) data.appNotifications = [];
+  if (!data.pwaVapid || typeof data.pwaVapid !== 'object') data.pwaVapid = null;
   if (!data.nextPoSeq) data.nextPoSeq = 1001;
   return data;
 }

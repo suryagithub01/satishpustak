@@ -38,11 +38,13 @@ import {
   CheckCheck,
   Star,
   ScanBarcode,
+  Smartphone,
 } from 'lucide-react';
 import { apiFetch, formatINR, buildWhatsAppCustomerUpdateUrl, buildWhatsAppChatUrl } from '../utils/api';
 import InvoiceModal from './InvoiceModal';
 import SupplierPoTab from './SupplierPoTab';
 import BulkUploadModal from './BulkUploadModal';
+import AppAlertsTab from './AppAlertsTab';
 
 const BarcodeScannerModal = lazy(() => import('./BarcodeScannerModal'));
 
@@ -86,6 +88,7 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
   const [quotes, setQuotes] = useState([]);
   const [suppliers, setSuppliers] = useState([]);
   const [purchaseOrders, setPurchaseOrders] = useState([]);
+  const [appNotifications, setAppNotifications] = useState([]);
   const [settings, setSettings] = useState(null);
   const [invoiceOrder, setInvoiceOrder] = useState(null);
   const [invoiceMode, setInvoiceMode] = useState('invoice'); // 'invoice' | 'label'
@@ -235,6 +238,7 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
       setCustomers(data.customers || []);
       setSuppliers(data.suppliers || []);
       setPurchaseOrders(data.purchaseOrders || []);
+      setAppNotifications(data.appNotifications || []);
     } catch (err) {
       if (String(err.message).toLowerCase().includes('unauthorized')) {
         localStorage.removeItem('spb_admin_token');
@@ -309,6 +313,7 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
           setCustomers(data.customers || []);
           setSuppliers(data.suppliers || []);
           setPurchaseOrders(data.purchaseOrders || []);
+          setAppNotifications(data.appNotifications || []);
         })
         .catch(() => {});
     }, 20000);
@@ -873,6 +878,11 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
     { id: 'customers', label: `Customers (${customers.length})`, icon: Users },
     { id: 'reviews', label: `Feedback (${allReviews.length})`, icon: Star },
     { id: 'quotes', label: `Booklist Quotes (${quotes.length})`, icon: ClipboardList },
+    {
+      id: 'app-alerts',
+      label: `App & Alerts (${dashboard?.pwaSummary?.totalInstalls || 0})`,
+      icon: Smartphone,
+    },
     { id: 'coupons', label: `Coupons (${coupons.length})`, icon: TicketPercent },
     { id: 'categories', label: 'Categories', icon: Tags },
     { id: 'settings', label: 'Logo, Contact & Shop', icon: Settings },
@@ -1151,7 +1161,7 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
             </div>
 
             {/* KPI Cards */}
-            <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-4">
+            <div className="grid grid-cols-2 gap-3 sm:gap-4 xl:grid-cols-5">
               <div className="rounded-2xl border border-[#EAE2D6] bg-white p-4 sm:p-5">
                 <div className="flex items-center justify-between text-[11px] sm:text-xs font-semibold text-[#6B7280]">
                   <span>Total Revenue</span>
@@ -1191,6 +1201,23 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
                   {dashboard.stats.lowStockCount}
                 </div>
               </div>
+
+              <button
+                type="button"
+                onClick={() => setTab('app-alerts')}
+                className="col-span-2 xl:col-span-1 rounded-2xl border border-[#EAE2D6] bg-white p-4 sm:p-5 text-left transition hover:border-[#D96B27]/50 cursor-pointer"
+              >
+                <div className="flex items-center justify-between text-[11px] sm:text-xs font-semibold text-[#6B7280]">
+                  <span>App Installs</span>
+                  <Smartphone className="h-4 w-4 text-[#D96B27] shrink-0" />
+                </div>
+                <div className="mt-2 text-lg sm:text-2xl font-bold text-[#1E3A5F]">
+                  {dashboard.pwaSummary?.totalInstalls || 0}
+                </div>
+                <div className="mt-1 text-[11px] font-medium text-[#D96B27]">
+                  {dashboard.pwaSummary?.pushSubscribers || 0} push alerts • Send message →
+                </div>
+              </button>
             </div>
 
             <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
@@ -2255,6 +2282,16 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
               })}
             </div>
           </div>
+        )}
+
+        {/* APP INSTALLS & MESSAGE NOTIFICATIONS TAB */}
+        {tab === 'app-alerts' && (
+          <AppAlertsTab
+            pwaSummary={dashboard?.pwaSummary}
+            appNotifications={appNotifications}
+            onUpdated={() => loadAllAdminData({ silent: true })}
+            showToast={showToast}
+          />
         )}
 
         {/* SETTINGS TAB */}

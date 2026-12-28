@@ -1,5 +1,14 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
-import { CheckCircle2, Loader2, ShoppingBag, ArrowRight, Trash2, Download, X } from 'lucide-react';
+import {
+  CheckCircle2,
+  Loader2,
+  ShoppingBag,
+  ArrowRight,
+  Trash2,
+  Download,
+  X,
+  Bell,
+} from 'lucide-react';
 import Navbar from './components/Navbar';
 import Storefront from './components/Storefront';
 import { apiFetch, formatINR, getProductSlug, slugify, trackGaEvent } from './utils/api';
@@ -41,6 +50,75 @@ function readStoreCache() {
   }
 }
 
+function getOrCreateDeviceId() {
+  try {
+    let id = localStorage.getItem('spb_device_id');
+    if (!id || id.length < 8) {
+      id =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? `dev_${crypto.randomUUID().replace(/-/g, '')}`
+          : `dev_${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;
+      localStorage.setItem('spb_device_id', id);
+    }
+    return id;
+  } catch {
+    return `dev_${Date.now()}`;
+  }
+}
+
+function detectDeviceInfo() {
+  if (typeof window === 'undefined') {
+    return { deviceType: 'desktop', isMobileOrTablet: false, platform: 'Unknown', isIos: false };
+  }
+  const ua = navigator.userAgent || '';
+  const isIpad = /iPad/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isIos = /iPhone|iPod/i.test(ua) || isIpad;
+  const isAndroid = /Android/i.test(ua);
+  const isTabletUa = isIpad || (isAndroid && !/Mobile/i.test(ua)) || /Tablet|Silk|Kindle|PlayBook/i.test(ua);
+  const isMobileUa = /iPhone|iPod|Android.*Mobile|Windows Phone|BlackBerry|Mobile/i.test(ua);
+  const coarsePointer = window.matchMedia?.('(pointer: coarse)')?.matches || false;
+  const width = window.innerWidth || 1280;
+
+  let deviceType = 'desktop';
+  if (isTabletUa || (coarsePointer && width > 640 && width <= 1080)) {
+    deviceType = 'tablet';
+  } else if (isMobileUa || (coarsePointer && width <= 640)) {
+    deviceType = 'mobile';
+  }
+
+  const platform = isIos
+    ? isIpad
+      ? 'iPadOS'
+      : 'iOS'
+    : isAndroid
+      ? 'Android'
+      : /Win/i.test(navigator.platform || ua)
+        ? 'Windows'
+        : /Mac/i.test(navigator.platform || ua)
+          ? 'macOS'
+          : /Linux/i.test(navigator.platform || ua)
+            ? 'Linux'
+            : 'Web';
+
+  return {
+    deviceType,
+    isMobileOrTablet: deviceType === 'mobile' || deviceType === 'tablet',
+    platform,
+    isIos,
+  };
+}
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
 export default function App() {
   const initialCache = readStoreCache();
 
@@ -73,23 +151,178 @@ export default function App() {
   const [installDismissed, setInstallDismissed] = useState(
     () => sessionStorage.getItem('spb_pwa_dismissed') === '1'
   );
+  const [deviceInfo, setDeviceInfo] = useState(() => detectDeviceInfo());
+  const [isStandalone, setIsStandalone] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      window.matchMedia?.('(display-mode: standalone)')?.matches ||
+      window.navigator?.standalone === true
+    );
+  });
+  const [isInstalledApp, setIsInstalledApp] = useState(() => {
+    try {
+      return (
+        localStorage.getItem('spb_pwa_installed') === '1' ||
+        window.matchMedia?.('(display-mode: standalone)')?.matches ||
+        window.navigator?.standalone === true
+      );
+    } catch {
+      return false;
+    }
+  });
+  const [pushSubscribed, setPushSubscribed] = useState(
+    () => localStorage.getItem('spb_push_subscribed') === '1'
+  );
+  const [appNotifications, setAppNotifications] = useState([]);
+  const [readNotifIds, setReadNotifIds] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('spb_read_notifs') || '[]');
+    } catch {
+      return [];
+    }
+  });
+
+  const recordInstallToServer = async (info = detectDeviceInfo()) => {
+    try {
+      localStorage.setItem('spb_pwa_installed', '1');
+    } catch {
+      // ignore storage errors
+    }
+    setIsInstalledApp(true);
+    try {
+      await apiFetch('/api/pwa/install', {
+        method: 'POST',
+        body: JSON.stringify({
+          deviceId: getOrCreateDeviceId(),
+          deviceType: info.deviceType,
+          platform: info.platform,
+        }),
+      });
+    } catch {
+      // best-effort telemetry
+    }
+  };
+
+  const handleEnablePush = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window) || !('serviceWorker' in navigator)) {
+      showToast('Push notifications are not supported on this browser. You will still see alerts inside the app.');
+      return;
+    }
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') {
+        showToast('Notification permission was declined. You can enable it anytime in browser settings.');
+        return;
+      }
+      const { publicKey } = await apiFetch('/api/pwa/vapid-public-key');
+      if (!publicKey) return;
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(publicKey),
+        });
+      }
+      const info = detectDeviceInfo();
+      await apiFetch('/api/pwa/subscribe', {
+        method: 'POST',
+        body: JSON.stringify({
+          deviceId: getOrCreateDeviceId(),
+          deviceType: info.deviceType,
+          subscription: sub.toJSON(),
+        }),
+      });
+      localStorage.setItem('spb_push_subscribed', '1');
+      setPushSubscribed(true);
+      showToast('Store offer & message alerts enabled!');
+    } catch {
+      showToast('Could not enable push alerts right now. Please try again.');
+    }
+  };
+
+  const handleTriggerInstall = async () => {
+    if (isStandalone) {
+      showToast('App is already installed on your device!');
+      return;
+    }
+    if (installPrompt) {
+      installPrompt.prompt();
+      const choice = await installPrompt.userChoice.catch(() => null);
+      if (choice?.outcome === 'accepted') {
+        setInstallPrompt(null);
+      }
+      return;
+    }
+    if (deviceInfo.isIos) {
+      showToast('On iPhone/iPad: Tap the Share icon → "Add to Home Screen" to install.');
+    } else {
+      showToast('Open your browser menu (⋮) and tap "Install App" or "Add to Home screen".');
+    }
+  };
 
   useEffect(() => {
+    const onResize = () => setDeviceInfo(detectDeviceInfo());
     const onBeforeInstall = (e) => {
       e.preventDefault();
       setInstallPrompt(e);
     };
     const onInstalled = () => {
       setInstallPrompt(null);
+      setIsStandalone(true);
+      recordInstallToServer(detectDeviceInfo());
       showToast('App installed on your home screen!');
     };
+    window.addEventListener('resize', onResize);
     window.addEventListener('beforeinstallprompt', onBeforeInstall);
     window.addEventListener('appinstalled', onInstalled);
+
+    // If opened in installed standalone mode (including iOS Add to Home Screen), ensure install is counted
+    const standaloneNow =
+      window.matchMedia?.('(display-mode: standalone)')?.matches ||
+      window.navigator?.standalone === true;
+    if (standaloneNow) {
+      setIsStandalone(true);
+      recordInstallToServer(detectDeviceInfo());
+    }
+
     return () => {
+      window.removeEventListener('resize', onResize);
       window.removeEventListener('beforeinstallprompt', onBeforeInstall);
       window.removeEventListener('appinstalled', onInstalled);
     };
   }, []);
+
+  useEffect(() => {
+    const fetchNotifications = async () => {
+      try {
+        const data = await apiFetch('/api/notifications');
+        setAppNotifications(Array.isArray(data?.notifications) ? data.notifications : []);
+      } catch {
+        // ignore
+      }
+    };
+    fetchNotifications();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') fetchNotifications();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, []);
+
+  const unreadAppNotification = isInstalledApp
+    ? appNotifications.find((n) => !readNotifIds.includes(n.id))
+    : null;
+
+  const dismissAppNotification = (id) => {
+    const next = Array.from(new Set([...readNotifIds, id])).slice(-50);
+    setReadNotifIds(next);
+    try {
+      localStorage.setItem('spb_read_notifs', JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+  };
 
   const [cart, setCart] = useState(() => {
     try {
@@ -396,6 +629,11 @@ export default function App() {
           onOpenBooklist={() => setBooklistOpen(true)}
           wishlist={user?.wishlist || []}
           onToggleWishlist={handleToggleWishlist}
+          isInstalledApp={isInstalledApp}
+          canPromptInstall={Boolean(installPrompt)}
+          onTriggerInstall={handleTriggerInstall}
+          pushSubscribed={pushSubscribed}
+          onEnablePush={handleEnablePush}
         />
       )}
 
@@ -523,50 +761,101 @@ export default function App() {
         )}
       </Suspense>
 
-      {/* 1-Tap Android PWA Install Prompt (shown only when installable & cart bar isn't covering bottom) */}
-      {installPrompt && !installDismissed && cartCount === 0 && !cartOpen && !checkoutOpen && (
-        <div className="fixed bottom-4 right-4 z-40 max-w-xs">
-          <div className="flex items-center gap-2.5 rounded-2xl border border-[#EAE2D6] bg-white px-3.5 py-2.5 shadow-xl">
-            <img
-              src="/icons/icon-192.png"
-              alt="Satish Pustak App"
-              className="h-9 w-9 shrink-0 rounded-xl border border-[#EAE2D6] object-contain"
-            />
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-xs font-bold text-[#1E3A5F]">
-                Install {settings.shopName || 'Satish Pustak'} App
+      {/* Installed-User Store Message Notification Banner */}
+      {unreadAppNotification && (
+        <div className="fixed left-1/2 top-16 z-50 w-[calc(100%-1.5rem)] max-w-md -translate-x-1/2">
+          <div className="rounded-2xl border border-[#D96B27]/30 bg-white p-3.5 shadow-2xl">
+            <div className="flex items-start gap-3">
+              <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#FFF4EC] text-[#D96B27]">
+                <Bell className="h-4 w-4" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="rounded-full bg-[#1E3A5F] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                    {unreadAppNotification.badge || 'Update'}
+                  </span>
+                  <span className="truncate text-xs font-bold text-[#1E3A5F]">
+                    {unreadAppNotification.title}
+                  </span>
+                </div>
+                <p className="mt-1 text-xs leading-relaxed text-[#4B5563]">
+                  {unreadAppNotification.message}
+                </p>
+                <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                  {!pushSubscribed && typeof window !== 'undefined' && 'Notification' in window && (
+                    <button
+                      type="button"
+                      onClick={handleEnablePush}
+                      className="rounded-full bg-[#D96B27] px-3 py-1 text-[11px] font-bold text-white hover:bg-[#C15B1D] cursor-pointer"
+                    >
+                      Enable Instant Alerts
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => dismissAppNotification(unreadAppNotification.id)}
+                    className="rounded-full border border-[#E2D9CB] px-3 py-1 text-[11px] font-semibold text-[#57534E] hover:bg-[#FAF7F2] cursor-pointer"
+                  >
+                    Got it
+                  </button>
+                </div>
               </div>
-              <div className="text-[10px] text-[#6B7280]">Faster ordering on your phone</div>
+              <button
+                type="button"
+                onClick={() => dismissAppNotification(unreadAppNotification.id)}
+                aria-label="Dismiss notification"
+                className="p-1 text-[#9A9185] hover:text-[#1E3A5F] cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={async () => {
-                if (!installPrompt) return;
-                installPrompt.prompt();
-                const choice = await installPrompt.userChoice.catch(() => null);
-                if (choice?.outcome === 'accepted') {
-                  setInstallPrompt(null);
-                }
-              }}
-              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#1E3A5F] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#162C49] cursor-pointer"
-            >
-              <Download className="h-3 w-3" />
-              Install
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setInstallDismissed(true);
-                sessionStorage.setItem('spb_pwa_dismissed', '1');
-              }}
-              aria-label="Dismiss install prompt"
-              className="p-1 text-[#9A9185] hover:text-[#1E3A5F] cursor-pointer"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
           </div>
         </div>
       )}
+
+      {/* 1-Tap Mobile & Tablet PWA Install Prompt (hidden on Desktop/Laptop) */}
+      {deviceInfo.isMobileOrTablet &&
+        !isStandalone &&
+        installPrompt &&
+        !installDismissed &&
+        cartCount === 0 &&
+        !cartOpen &&
+        !checkoutOpen && (
+          <div className="fixed bottom-4 right-4 z-40 max-w-xs">
+            <div className="flex items-center gap-2.5 rounded-2xl border border-[#EAE2D6] bg-white px-3.5 py-2.5 shadow-xl">
+              <img
+                src="/icons/icon-192.png"
+                alt="Satish Pustak App"
+                className="h-9 w-9 shrink-0 rounded-xl border border-[#EAE2D6] object-contain"
+              />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-xs font-bold text-[#1E3A5F]">
+                  Install {settings.shopName || 'Satish Pustak'} App
+                </div>
+                <div className="text-[10px] text-[#6B7280]">Faster ordering on your device</div>
+              </div>
+              <button
+                type="button"
+                onClick={handleTriggerInstall}
+                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#1E3A5F] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#162C49] cursor-pointer"
+              >
+                <Download className="h-3 w-3" />
+                Install
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setInstallDismissed(true);
+                  sessionStorage.setItem('spb_pwa_dismissed', '1');
+                }}
+                aria-label="Dismiss install prompt"
+                className="p-1 text-[#9A9185] hover:text-[#1E3A5F] cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
 
       {/* Swiggy / E-commerce Style Floating Bottom Cart Bar */}
       {cartCount > 0 && !cartOpen && !checkoutOpen && (
