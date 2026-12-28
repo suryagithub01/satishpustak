@@ -11,6 +11,7 @@ import {
   RotateCcw,
   Pencil,
   Plus,
+  Sparkles,
 } from 'lucide-react';
 import { apiFetch, formatINR } from '../utils/api';
 
@@ -50,6 +51,7 @@ export default function BarcodeScannerModal({
   const [cameraError, setCameraError] = useState('');
   const [manualCode, setManualCode] = useState('');
   const [lookingUp, setLookingUp] = useState(false);
+  const [aiScanning, setAiScanning] = useState(false);
   const [importingImage, setImportingImage] = useState(false);
   const [lookupResult, setLookupResult] = useState(null);
   const [lookupError, setLookupError] = useState('');
@@ -181,6 +183,34 @@ export default function BarcodeScannerModal({
     }
   };
 
+  const handleAiPhotoAutoFill = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setLookupError('');
+    setAiScanning(true);
+    await stopCamera();
+    try {
+      const fd = new FormData();
+      fd.append('image', file);
+      const skuToAttach = lookupResult?.code || manualCode.trim();
+      if (skuToAttach) fd.append('sku', skuToAttach);
+      const res = await apiFetch('/api/admin/ai-scan-product', {
+        method: 'POST',
+        body: fd,
+      });
+      if (res?.suggestion) {
+        showToast?.('AI extracted product details & saved photo!');
+        onUseSuggestion(res.suggestion);
+        onClose();
+      }
+    } catch (err) {
+      setLookupError(err.message || 'AI photo scan failed. Check Gemini API Key in Settings.');
+    } finally {
+      setAiScanning(false);
+      e.target.value = '';
+    }
+  };
+
   const handleProceedWithSuggestion = async () => {
     if (!lookupResult?.suggestion) return;
     let finalSuggestion = { ...lookupResult.suggestion };
@@ -254,6 +284,40 @@ export default function BarcodeScannerModal({
 
         {/* Body */}
         <div className="flex-1 space-y-4 overflow-y-auto p-5">
+          {/* Quick AI Photo-to-Product Banner (Best for Indian Stationery & Local Books) */}
+          <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#D96B27]/35 bg-gradient-to-r from-[#FFF8F0] to-[#FAF7F2] px-4 py-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-[#1E3A5F]">
+                <Sparkles className="h-3.5 w-3.5 text-[#D96B27]" />
+                AI Photo Auto-Fill (Works on Any Item)
+              </div>
+              <p className="mt-0.5 text-[11px] text-[#6B7280]">
+                Snap product front photo — AI reads Name, MRP, Category &amp; Description automatically.
+              </p>
+            </div>
+            <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[#D96B27] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-[#C15B1D]">
+              {aiScanning ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Scanning...
+                </>
+              ) : (
+                <>
+                  <Camera className="h-3.5 w-3.5" />
+                  Snap Photo
+                </>
+              )}
+              <input
+                type="file"
+                accept="image/*"
+                capture="environment"
+                disabled={aiScanning}
+                onChange={handleAiPhotoAutoFill}
+                className="hidden"
+              />
+            </label>
+          </div>
+
           {/* Camera Viewfinder */}
           {!lookupResult && (
             <div className="space-y-3">
@@ -467,23 +531,46 @@ export default function BarcodeScannerModal({
                     <strong>Barcode captured!</strong> Free online databases don&rsquo;t list most
                     Indian stationery / local items, but you can <strong>add it to your product listing right now</strong> with this barcode saved as SKU and upload a photo.
                   </div>
-                  <div className="flex gap-2">
-                    <button
-                      type="button"
-                      onClick={handleProceedWithSuggestion}
-                      className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-[#D96B27] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#C15B1D]"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      Add to Product List (SKU Ready)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={startCamera}
-                      className="inline-flex items-center gap-1 rounded-full border border-[#E2D9CB] px-3.5 py-2.5 text-xs font-semibold text-[#4B5563] hover:bg-[#FAF7F2]"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      Rescan
-                    </button>
+                  <div className="flex flex-col gap-2">
+                    <label className="flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-full bg-[#1E3A5F] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#162C49]">
+                      {aiScanning ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          AI Reading Product Photo...
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="h-3.5 w-3.5 text-[#F4A261]" />
+                          Snap Product Front (AI Auto-Fill + SKU)
+                        </>
+                      )}
+                      <input
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        disabled={aiScanning}
+                        onChange={handleAiPhotoAutoFill}
+                        className="hidden"
+                      />
+                    </label>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={handleProceedWithSuggestion}
+                        className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-[#D96B27] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#C15B1D]"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        Add Manually (SKU Ready)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={startCamera}
+                        className="inline-flex items-center gap-1 rounded-full border border-[#E2D9CB] px-3.5 py-2.5 text-xs font-semibold text-[#4B5563] hover:bg-[#FAF7F2]"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        Rescan
+                      </button>
+                    </div>
                   </div>
                 </div>
               )}

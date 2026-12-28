@@ -103,6 +103,7 @@ const DEFAULT_SETTINGS = {
   ga4MeasurementId: '',
   gscVerificationCode: '',
   googleBooksApiKey: '',
+  geminiApiKey: '',
 };
 
 export function hashPassword(password, salt = crypto.randomBytes(16).toString('hex')) {

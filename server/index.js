@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { GoogleGenAI } from '@google/genai';
 import { loadDB, saveDB, savePublicFile, hashPassword, verifyPassword, createSeedData } from './db.js';
 import { sendOrderConfirmationEmail, sendPromoEmail, sendActivityEmail } from './mailer.js';
 
@@ -277,6 +278,7 @@ function sanitizeAdminSettings(settings = {}) {
     smtpPass: settings.smtpPass ? SECRET_MASK : '',
     razorpayKeySecret: settings.razorpayKeySecret ? SECRET_MASK : '',
     googleBooksApiKey: settings.googleBooksApiKey ? SECRET_MASK : '',
+    geminiApiKey: settings.geminiApiKey ? SECRET_MASK : '',
   };
 }
 
@@ -414,6 +416,7 @@ app.get('/api/store', async (_req, res) => {
     smtpFrom,
     razorpayKeySecret,
     googleBooksApiKey,
+    geminiApiKey,
     ...publicSettings
   } = db.settings || {};
   const rzpKeyId = (publicSettings.razorpayKeyId || process.env.RAZORPAY_KEY_ID || '').trim();
@@ -1626,6 +1629,96 @@ app.get('/api/admin/barcode-lookup/:code', requireAdmin, async (req, res) => {
   });
 });
 
+app.post('/api/admin/ai-scan-product', requireAdmin, upload.single('image'), async (req, res) => {
+  if (!req.file) {
+    return res.status(400).json({ error: 'Please capture or upload a product photo.' });
+  }
+  const db = req.db;
+  const apiKey = (db.settings?.geminiApiKey || process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey) {
+    return res.status(400).json({
+      error: 'Gemini API Key is not configured yet. Add your free key in Admin → Settings first.',
+    });
+  }
+
+  const sku = String(req.body?.sku || '').trim();
+  const ext = path.extname(req.file.originalname || '.jpg').toLowerCase() || '.jpg';
+  const fname = `ai-prod-${Date.now()}-${crypto.randomBytes(4).toString('hex')}${ext}`;
+  const savedImageUrl = await savePublicFile('media', fname, req.file.buffer, req.file.mimetype);
+
+  const catList = (db.categories || []).map((c) => `${c.id} (${c.name})`).join(', ');
+  const prompt = [
+    'You are an assistant for an Indian stationery, books, and gift shop ("Satish Pustak Bhandar").',
+    'Inspect this product photo and extract accurate retail listing details.',
+    `Available categories (choose ONE exact id): ${catList}`,
+    'Return ONLY a valid raw JSON object (no markdown fences, no commentary) with these exact keys:',
+    '{',
+    '  "name": "Clear product title with brand, model, or pack size",',
+    '  "mrp": 0,',
+    '  "categoryId": "matching category id from list above",',
+    '  "description": "Concise 1-2 sentence customer-friendly product description",',
+    '  "highlights": ["Short bullet 1", "Short bullet 2", "Short bullet 3"],',
+    '  "badge": "Optional short tag like New Arrival, Exam Ready, Gift Pick, or empty string"',
+    '}',
+    'Rules: If MRP (in INR) is clearly printed on the box/cover, put that number in "mrp", otherwise 0. Keep highlights factual based on what is visible.',
+  ].join('\n');
+
+  try {
+    const ai = new GoogleGenAI({ apiKey });
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      store: false,
+      input: [
+        {
+          type: 'image',
+          mime_type: req.file.mimetype || 'image/jpeg',
+          data: req.file.buffer.toString('base64'),
+        },
+        {
+          type: 'text',
+          text: prompt,
+        },
+      ],
+    });
+
+    const rawText = String(interaction?.output_text || '').trim();
+    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+    const parsed = jsonMatch ? JSON.parse(jsonMatch[0]) : {};
+
+    const validCategoryIds = new Set((db.categories || []).map((c) => c.id));
+    const categoryId = validCategoryIds.has(parsed.categoryId)
+      ? parsed.categoryId
+      : suggestCategoryId(db.categories, `${parsed.name || ''} ${parsed.description || ''}`, false);
+
+    const mrpNum = Math.max(0, Math.round(Number(parsed.mrp) || 0));
+    const cleanName = String(parsed.name || '').trim();
+    const highlights = Array.isArray(parsed.highlights)
+      ? parsed.highlights.map((h) => String(h).trim()).filter(Boolean).slice(0, 5)
+      : [];
+
+    res.json({
+      ok: true,
+      suggestion: {
+        name: cleanName,
+        sku,
+        categoryId,
+        mrp: mrpNum > 0 ? mrpNum : '',
+        price: mrpNum > 0 ? mrpNum : '',
+        badge: String(parsed.badge || '').trim().slice(0, 24),
+        description: String(parsed.description || '').trim().slice(0, 500),
+        highlights,
+        image: savedImageUrl,
+        imageAlt: cleanName || 'Product photo',
+      },
+    });
+  } catch (err) {
+    res.status(502).json({
+      error: `AI scan failed (${err?.message || 'check Gemini API key'}). Your photo was saved — you can still add manually.`,
+      savedImageUrl,
+    });
+  }
+});
+
 // ==========================================
 // ADMIN PRODUCTS CRUD
 // ==========================================
@@ -2430,7 +2523,7 @@ app.get('/api/admin/settings', requireAdmin, (req, res) => {
 
 app.get('/api/admin/database/export', requireAdmin, (req, res) => {
   const db = req.db;
-  const { smtpPass, razorpayKeySecret, googleBooksApiKey, ...safeSettings } = db.settings || {};
+  const { smtpPass, razorpayKeySecret, googleBooksApiKey, geminiApiKey, ...safeSettings } = db.settings || {};
   const payload = {
     exportedAt: new Date().toISOString(),
     settings: safeSettings,
@@ -2598,11 +2691,18 @@ app.put('/api/admin/settings', requireAdmin, async (req, res) => {
     'ga4MeasurementId',
     'gscVerificationCode',
     'googleBooksApiKey',
+    'geminiApiKey',
   ];
   for (const f of fields) {
     if (body[f] === undefined) continue;
     const val = String(body[f]).trim();
-    if ((f === 'smtpPass' || f === 'razorpayKeySecret' || f === 'googleBooksApiKey') && val === SECRET_MASK) {
+    if (
+      (f === 'smtpPass' ||
+        f === 'razorpayKeySecret' ||
+        f === 'googleBooksApiKey' ||
+        f === 'geminiApiKey') &&
+      val === SECRET_MASK
+    ) {
       continue;
     }
     db.settings[f] = val;

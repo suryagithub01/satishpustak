@@ -387,14 +387,14 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
       name: suggestion?.name || '',
       sku: suggestion?.sku || '',
       categoryId: suggestion?.categoryId || categories[0]?.id || '',
-      price: '',
-      mrp: '',
+      price: suggestion?.price ?? '',
+      mrp: suggestion?.mrp ?? '',
       stock: 10,
       image: imgUrl,
       imageAlt: imgAlt,
       images: buildImageSlots({ image: imgUrl, imageAlt: imgAlt }),
       featured: false,
-      badge: '',
+      badge: suggestion?.badge || '',
       description: suggestion?.description || '',
       seoTitle: '',
       seoDescription: '',
@@ -2881,6 +2881,24 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
                   />
                   <p className="mt-1 text-[11px] text-[#6B7280]">
                     Get a free key at Google Cloud Console → Enable <strong>Books API</strong> → Create API Key → paste here and click <strong>Save Settings</strong>.
+                  </p>
+                </div>
+
+                <div className="sm:col-span-2">
+                  <label className="mb-1 block text-xs font-semibold text-[#374151]">
+                    Gemini API Key (Free — enables AI Photo-to-Product Auto-Fill for Any Item)
+                  </label>
+                  <input
+                    type="password"
+                    value={settings.geminiApiKey || ''}
+                    onChange={(e) =>
+                      setSettings({ ...settings, geminiApiKey: e.target.value })
+                    }
+                    placeholder="AIzaSy... (Free key from aistudio.google.com/apikey)"
+                    className="w-full rounded-xl border border-[#E2D9CB] px-3.5 py-2 text-sm"
+                  />
+                  <p className="mt-1 text-[11px] text-[#6B7280]">
+                    Get a free key at <strong>aistudio.google.com/apikey</strong> (1 click, no credit card) → paste here → click <strong>Save Settings</strong>. Then snap any stationery or book photo inside <strong>Scan Barcode</strong> to auto-fill Name, MRP, Category &amp; Description!
                   </p>
                 </div>
 
