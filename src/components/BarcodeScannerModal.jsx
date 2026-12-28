@@ -17,6 +17,40 @@ import { apiFetch, formatINR } from '../utils/api';
 
 const SCANNER_REGION_ID = 'spb-barcode-camera-region';
 
+function compressImageForUpload(file, maxDim = 1280, quality = 0.82) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    const objectUrl = URL.createObjectURL(file);
+    img.onload = () => {
+      URL.revokeObjectURL(objectUrl);
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0, w, h);
+      canvas.toBlob(
+        (blob) => {
+          if (blob) {
+            resolve(new File([blob], 'product-scan.jpg', { type: 'image/jpeg' }));
+          } else {
+            resolve(file);
+          }
+        },
+        'image/jpeg',
+        quality
+      );
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(file);
+    };
+    img.src = objectUrl;
+  });
+}
+
 function playScanBeep() {
   try {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
@@ -190,8 +224,9 @@ export default function BarcodeScannerModal({
     setAiScanning(true);
     await stopCamera();
     try {
+      const uploadFile = await compressImageForUpload(file);
       const fd = new FormData();
-      fd.append('image', file);
+      fd.append('image', uploadFile);
       const skuToAttach = lookupResult?.code || manualCode.trim();
       if (skuToAttach) fd.append('sku', skuToAttach);
       const res = await apiFetch('/api/admin/ai-scan-product', {
