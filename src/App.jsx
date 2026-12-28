@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
-import { CheckCircle2, Loader2, ShoppingBag, ArrowRight } from 'lucide-react';
+import { CheckCircle2, Loader2, ShoppingBag, ArrowRight, Trash2 } from 'lucide-react';
 import Navbar from './components/Navbar';
 import Storefront from './components/Storefront';
 import { apiFetch, formatINR, getProductSlug, slugify, trackGaEvent } from './utils/api';
@@ -505,12 +505,12 @@ export default function App() {
       {/* Swiggy / E-commerce Style Floating Bottom Cart Bar */}
       {cartCount > 0 && !cartOpen && !checkoutOpen && (
         <div className="fixed bottom-4 left-1/2 z-40 w-[calc(100%-1.5rem)] max-w-lg -translate-x-1/2">
-          <button
-            type="button"
-            onClick={() => setCartOpen(true)}
-            className="flex w-full items-center justify-between gap-3 rounded-2xl border border-white/15 bg-[#1E3A5F] px-4 py-3 text-left text-white shadow-[0_14px_36px_-8px_rgba(20,39,64,0.65)] transition hover:bg-[#162C49] active:scale-[0.99] cursor-pointer"
-          >
-            <div className="flex items-center gap-3 min-w-0">
+          <div className="flex w-full items-center justify-between gap-2.5 rounded-2xl border border-white/15 bg-[#1E3A5F] px-3.5 py-3 text-white shadow-[0_14px_36px_-8px_rgba(20,39,64,0.65)]">
+            <button
+              type="button"
+              onClick={() => setCartOpen(true)}
+              className="flex min-w-0 flex-1 items-center gap-3 text-left cursor-pointer"
+            >
               <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#D96B27] text-white shadow-xs">
                 <ShoppingBag className="h-5 w-5" />
               </span>
@@ -530,12 +530,30 @@ export default function App() {
                       : 'FREE local delivery unlocked!'}
                 </div>
               </div>
+            </button>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setCartOpen(true)}
+                className="inline-flex items-center gap-1 rounded-full bg-white px-3.5 py-2 text-xs font-bold text-[#1E3A5F] shadow-xs transition hover:bg-[#FAF7F2] cursor-pointer"
+              >
+                View Cart
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCart([]);
+                  showToast('Cart cleared');
+                }}
+                title="Clear all items from cart"
+                aria-label="Clear all items from cart"
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-white/20 bg-white/10 text-rose-200 transition hover:bg-rose-500 hover:border-rose-500 hover:text-white cursor-pointer"
+              >
+                <Trash2 className="h-4 w-4" />
+              </button>
             </div>
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white px-3.5 py-2 text-xs font-bold text-[#1E3A5F] shadow-xs">
-              View Cart
-              <ArrowRight className="h-3.5 w-3.5" />
-            </span>
-          </button>
+          </div>
         </div>
       )}
 
