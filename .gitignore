@@ -6,3 +6,5 @@ dist/
 server/data/
 server/uploads/
 *.zip
+.vercel
+.env*

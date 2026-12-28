@@ -2582,13 +2582,6 @@ app.patch('/api/admin/orders/:id/status', requireAdmin, async (req, res) => {
   res.json({ order });
 });
 
-app.delete('/api/admin/orders/:id', requireAdmin, async (req, res) => {
-  const db = req.db;
-  db.orders = db.orders.filter((o) => o.id !== req.params.id);
-  await saveDB(db);
-  res.json({ ok: true });
-});
-
 // ==========================================
 // ADMIN COUPONS CRUD
 // ==========================================
@@ -2830,13 +2823,6 @@ app.patch('/api/admin/purchase-orders/:id/status', requireAdmin, async (req, res
   po.updatedAt = new Date().toISOString();
   await saveDB(db);
   res.json({ purchaseOrder: po });
-});
-
-app.delete('/api/admin/purchase-orders/:id', requireAdmin, async (req, res) => {
-  const db = req.db;
-  db.purchaseOrders = (db.purchaseOrders || []).filter((p) => p.id !== req.params.id);
-  await saveDB(db);
-  res.json({ ok: true });
 });
 
 // ==========================================
