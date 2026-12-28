@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useEffect, useState } from 'react';
-import { CheckCircle2, Loader2, ShoppingBag, ArrowRight, Trash2 } from 'lucide-react';
+import { CheckCircle2, Loader2, ShoppingBag, ArrowRight, Trash2, Download, X } from 'lucide-react';
 import Navbar from './components/Navbar';
 import Storefront from './components/Storefront';
 import { apiFetch, formatINR, getProductSlug, slugify, trackGaEvent } from './utils/api';
@@ -69,6 +69,27 @@ export default function App() {
   const [accountOpen, setAccountOpen] = useState(false);
   const [user, setUser] = useState(null);
   const [toast, setToast] = useState('');
+  const [installPrompt, setInstallPrompt] = useState(null);
+  const [installDismissed, setInstallDismissed] = useState(
+    () => sessionStorage.getItem('spb_pwa_dismissed') === '1'
+  );
+
+  useEffect(() => {
+    const onBeforeInstall = (e) => {
+      e.preventDefault();
+      setInstallPrompt(e);
+    };
+    const onInstalled = () => {
+      setInstallPrompt(null);
+      showToast('App installed on your home screen!');
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
 
   const [cart, setCart] = useState(() => {
     try {
@@ -501,6 +522,51 @@ export default function App() {
           />
         )}
       </Suspense>
+
+      {/* 1-Tap Android PWA Install Prompt (shown only when installable & cart bar isn't covering bottom) */}
+      {installPrompt && !installDismissed && cartCount === 0 && !cartOpen && !checkoutOpen && (
+        <div className="fixed bottom-4 right-4 z-40 max-w-xs">
+          <div className="flex items-center gap-2.5 rounded-2xl border border-[#EAE2D6] bg-white px-3.5 py-2.5 shadow-xl">
+            <img
+              src="/icons/icon-192.png"
+              alt="Satish Pustak App"
+              className="h-9 w-9 shrink-0 rounded-xl border border-[#EAE2D6] object-contain"
+            />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-xs font-bold text-[#1E3A5F]">
+                Install {settings.shopName || 'Satish Pustak'} App
+              </div>
+              <div className="text-[10px] text-[#6B7280]">Faster ordering on your phone</div>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                if (!installPrompt) return;
+                installPrompt.prompt();
+                const choice = await installPrompt.userChoice.catch(() => null);
+                if (choice?.outcome === 'accepted') {
+                  setInstallPrompt(null);
+                }
+              }}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#1E3A5F] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#162C49] cursor-pointer"
+            >
+              <Download className="h-3 w-3" />
+              Install
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setInstallDismissed(true);
+                sessionStorage.setItem('spb_pwa_dismissed', '1');
+              }}
+              aria-label="Dismiss install prompt"
+              className="p-1 text-[#9A9185] hover:text-[#1E3A5F] cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Swiggy / E-commerce Style Floating Bottom Cart Bar */}
       {cartCount > 0 && !cartOpen && !checkoutOpen && (

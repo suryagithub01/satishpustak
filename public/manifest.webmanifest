@@ -1,0 +1,26 @@
+{
+  "name": "Satish Pustak Bhandar",
+  "short_name": "Satish Pustak",
+  "description": "Books, Fine Stationery & Thoughtful Gifts — Order online or via WhatsApp for quick local delivery and store pickup.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FAF7F2",
+  "theme_color": "#1E3A5F",
+  "categories": ["shopping", "books", "education"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
