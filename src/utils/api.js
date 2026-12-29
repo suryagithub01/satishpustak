@@ -149,7 +149,10 @@ export async function apiFetch(url, options = {}) {
     headers.Authorization = `Bearer ${adminToken}`;
   } else if (
     userToken &&
-    (url.startsWith('/api/auth') || url === '/api/orders' || url.includes('/reviews'))
+    (url.startsWith('/api/auth') ||
+      url === '/api/orders' ||
+      url.startsWith('/api/payments') ||
+      url.includes('/reviews'))
   ) {
     headers.Authorization = `Bearer ${userToken}`;
   }

@@ -13,9 +13,13 @@ export default function CartDrawer({
 }) {
   if (!isOpen) return null;
 
+  const homeDeliveryOn = settings.homeDeliveryEnabled !== false;
   const subtotal = cart.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const freeAbove = settings.freeDeliveryAbove ?? 499;
-  const deliveryCharge = subtotal === 0 || subtotal >= freeAbove ? 0 : (settings.deliveryCharge ?? 40);
+  const deliveryCharge =
+    !homeDeliveryOn || subtotal === 0 || (freeAbove > 0 && subtotal >= freeAbove)
+      ? 0
+      : (settings.deliveryCharge ?? 40);
   const total = subtotal + deliveryCharge;
   const remainingForFree = Math.max(0, freeAbove - subtotal);
   const progress = Math.min(100, Math.round((subtotal / Math.max(1, freeAbove)) * 100));
@@ -57,7 +61,7 @@ export default function CartDrawer({
         </div>
 
         {/* Free Delivery Progress */}
-        {cart.length > 0 && (
+        {cart.length > 0 && homeDeliveryOn && (
           <div className="border-b border-[#EFE8DC] bg-[#FAF7F2] px-5 py-3">
             <div className="flex items-center gap-2 text-xs font-medium text-[#1E3A5F]">
               <Truck className="h-4 w-4 text-[#D96B27]" />
@@ -165,12 +169,14 @@ export default function CartDrawer({
                 <span>Subtotal</span>
                 <span>{formatINR(subtotal)}</span>
               </div>
-              <div className="flex justify-between text-[#4B5563]">
-                <span>Delivery</span>
-                <span className={deliveryCharge === 0 ? 'font-semibold text-emerald-700' : ''}>
-                  {deliveryCharge === 0 ? 'FREE' : formatINR(deliveryCharge)}
-                </span>
-              </div>
+              {homeDeliveryOn && (
+                <div className="flex justify-between text-[#4B5563]">
+                  <span>Delivery</span>
+                  <span className={deliveryCharge === 0 ? 'font-semibold text-emerald-700' : ''}>
+                    {deliveryCharge === 0 ? 'FREE' : formatINR(deliveryCharge)}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between border-t border-[#E6DDD0] pt-2 text-base font-bold text-[#1E3A5F]">
                 <span>Total Payable</span>
                 <span>{formatINR(total)}</span>

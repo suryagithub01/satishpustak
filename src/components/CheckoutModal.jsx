@@ -854,10 +854,14 @@ export default function CheckoutModal({
                     <span>-{formatINR(discount)}</span>
                   </div>
                 )}
-                <div className="flex justify-between text-[#4B5563]">
-                  <span>Delivery</span>
-                  <span>{deliveryCharge === 0 ? 'FREE' : formatINR(deliveryCharge)}</span>
-                </div>
+                {form.deliveryType === 'delivery' && homeDeliveryOn && (
+                  <div className="flex justify-between text-[#4B5563]">
+                    <span>
+                      Delivery{selectedArea ? ` (${selectedArea.name})` : ''}
+                    </span>
+                    <span>{deliveryCharge === 0 ? 'FREE' : formatINR(deliveryCharge)}</span>
+                  </div>
+                )}
                 <div className="flex justify-between border-t border-[#E6DDD0] pt-1.5 text-base font-bold text-[#1E3A5F]">
                   <span>Total Payable</span>
                   <span>{formatINR(total)}</span>
