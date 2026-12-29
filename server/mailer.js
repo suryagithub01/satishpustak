@@ -66,10 +66,14 @@ export function buildOrderEmailHtml(order, settings) {
               </div>`
             : ''
         }
-        <div style="display:flex;justify-content:space-between;margin-bottom:6px;">
-          <span style="color:#6b7280;">Delivery:</span>
-          <strong>${order.deliveryCharge === 0 ? 'FREE' : formatINR(order.deliveryCharge)}</strong>
-        </div>
+        ${
+          order.deliveryType !== 'pickup'
+            ? `<div style="display:flex;justify-content:space-between;margin-bottom:6px;">
+                <span style="color:#6b7280;">Delivery${order.deliveryArea ? ` (${order.deliveryArea})` : ''}:</span>
+                <strong>${order.deliveryCharge === 0 ? 'FREE' : formatINR(order.deliveryCharge)}</strong>
+              </div>`
+            : ''
+        }
         <div style="display:flex;justify-content:space-between;font-size:17px;color:#1e3a5f;margin-top:8px;">
           <strong>Total Payable:</strong>
           <strong>${formatINR(order.total)}</strong>

@@ -20,6 +20,9 @@ export default function InvoiceModal({ order, settings, initialMode = 'invoice',
 
   const totalQty = (order.items || []).reduce((sum, it) => sum + (it.quantity || 1), 0);
   const isCOD = order.paymentMethod === 'COD';
+  const isPayOnStore = order.paymentMethod === 'Pay on Store';
+  const isPickup =
+    order.deliveryType === 'pickup' || /store pickup/i.test(String(order.address || ''));
 
   const handlePrint = () => {
     const content = printRef.current?.innerHTML || '';
@@ -162,13 +165,17 @@ export default function InvoiceModal({ order, settings, initialMode = 'invoice',
               <div className="cod-box mb-4 rounded-lg bg-[#1F242D] px-4 py-2.5 text-center text-sm font-extrabold tracking-wide text-white">
                 {isCOD
                   ? `CASH ON DELIVERY (COD) — COLLECT ${formatINR(order.total)}`
-                  : `PREPAID (${order.paymentMethod}) — ${formatINR(order.total)}`}
+                  : isPayOnStore
+                    ? `PAY ON STORE — COLLECT ${formatINR(order.total)}`
+                    : `PREPAID (${order.paymentMethod}) — ${formatINR(order.total)}`}
               </div>
 
-              {/* Deliver To */}
+              {/* Deliver To / Store Pickup */}
               <div className="ship-block mb-3 rounded-lg border-2 border-[#1F242D] p-3.5">
                 <div className="ship-label text-[10px] font-extrabold uppercase tracking-widest text-[#6B7280]">
-                  DELIVER TO (SHIP TO)
+                  {isPickup
+                    ? 'STORE PICKUP (COLLECT AT SHOP)'
+                    : `DELIVER TO (SHIP TO)${order.deliveryArea ? ` · ${order.deliveryArea}` : ''}`}
                 </div>
                 <div className="ship-name mt-1 text-lg font-extrabold text-[#111]">
                   {order.customerName}
@@ -306,12 +313,16 @@ export default function InvoiceModal({ order, settings, initialMode = 'invoice',
                     <span>-{formatINR(order.discount)}</span>
                   </div>
                 )}
-                <div className="flex justify-between">
-                  <span className="text-[#6B7280]">Delivery Charge</span>
-                  <span>
-                    {order.deliveryCharge === 0 ? 'FREE' : formatINR(order.deliveryCharge)}
-                  </span>
-                </div>
+                {!isPickup && (
+                  <div className="flex justify-between">
+                    <span className="text-[#6B7280]">
+                      Delivery Charge{order.deliveryArea ? ` (${order.deliveryArea})` : ''}
+                    </span>
+                    <span>
+                      {order.deliveryCharge === 0 ? 'FREE' : formatINR(order.deliveryCharge)}
+                    </span>
+                  </div>
+                )}
                 <div className="grand flex justify-between border-t-2 border-[#1E3A5F] pt-2 text-base font-bold text-[#1E3A5F]">
                   <span>Grand Total</span>
                   <span>{formatINR(order.total)}</span>
