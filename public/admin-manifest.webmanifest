@@ -1,0 +1,43 @@
+{
+  "id": "/admin",
+  "name": "SPB Shop Manager",
+  "short_name": "SPB Manager",
+  "description": "Store Owner Mobile Manager for Satish Pustak Bhandar — Snap & Add Products, manage stock and orders.",
+  "start_url": "/admin",
+  "scope": "/admin",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FAF7F2",
+  "theme_color": "#D96B27",
+  "categories": ["business", "productivity"],
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Snap & Add Product",
+      "short_name": "Add Product",
+      "description": "Take a photo and list a new product in seconds",
+      "url": "/admin?action=quick-add",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "View Orders",
+      "short_name": "Orders",
+      "description": "Check latest customer orders",
+      "url": "/admin?tab=orders",
+      "icons": [{ "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

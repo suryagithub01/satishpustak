@@ -192,14 +192,15 @@ const upload = multer({
 });
 
 // HMAC token auth with tokenVersion revocation for Admin & Customers
-function signToken(username, secret, role = 'admin', userId = null, tokenVersion = 1) {
+function signToken(username, secret, role = 'admin', userId = null, tokenVersion = 1, ttlDays = 7) {
+  const safeTtlDays = Math.min(30, Math.max(1, Number(ttlDays) || 7));
   const payload = Buffer.from(
     JSON.stringify({
       u: username,
       role,
       userId,
-      tv: tokenVersion,
-      exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
+      tv: Number(tokenVersion) || 1,
+      exp: Date.now() + safeTtlDays * 24 * 60 * 60 * 1000,
     })
   ).toString('base64url');
   const sig = crypto.createHmac('sha256', secret).update(payload).digest('base64url');
@@ -231,7 +232,7 @@ async function requireAdmin(req, res, next) {
     const db = await loadDB();
     const decoded = verifyToken(token, db.admin.secret);
     const expectedTv = db.admin.tokenVersion || 1;
-    if (!decoded || decoded.role !== 'admin' || (decoded.tv && decoded.tv !== expectedTv)) {
+    if (!decoded || decoded.role !== 'admin' || decoded.tv !== expectedTv) {
       return res.status(401).json({ error: 'Unauthorized. Please log in as admin.' });
     }
     req.adminUser = decoded.u;
@@ -250,7 +251,7 @@ function getOptionalCustomer(req, db) {
   const user = (db.users || []).find((u) => u.id === decoded.userId) || null;
   if (!user) return null;
   const expectedTv = user.tokenVersion || 1;
-  if (decoded.tv && decoded.tv !== expectedTv) return null;
+  if (decoded.tv !== expectedTv) return null;
   return user;
 }
 
@@ -1366,22 +1367,38 @@ app.get('/api/auth/orders', requireCustomer, (req, res) => {
 // ==========================================
 
 app.post('/api/admin/login', adminLoginRateLimit, async (req, res) => {
-  const { username, password } = req.body || {};
+  const { username, password, rememberMe = true } = req.body || {};
   const db = await loadDB();
   if (
     String(username || '').trim() === db.admin.username &&
     verifyPassword(String(password || '').trim(), db.admin.passwordHash)
   ) {
+    const ttlDays = rememberMe === false ? 7 : 30;
     const token = signToken(
       db.admin.username,
       db.admin.secret,
       'admin',
       null,
-      db.admin.tokenVersion || 1
+      db.admin.tokenVersion || 1,
+      ttlDays
     );
-    return res.json({ token, username: db.admin.username });
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ token, username: db.admin.username, ttlDays });
   }
   return res.status(401).json({ error: 'Invalid username or password.' });
+});
+
+app.post('/api/admin/refresh-token', adminLoginRateLimit, requireAdmin, (req, res) => {
+  const token = signToken(
+    req.db.admin.username,
+    req.db.admin.secret,
+    'admin',
+    null,
+    req.db.admin.tokenVersion || 1,
+    30
+  );
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ token, username: req.db.admin.username, ttlDays: 30 });
 });
 
 app.post('/api/admin/logout', requireAdmin, async (req, res) => {
@@ -3531,12 +3548,25 @@ async function renderSeoHtml(req, res) {
     .filter(Boolean)
     .join('\n    ');
 
-  const html = template
-    .replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtml(title)}</title>`)
+  const isAdminRoute = reqPath === '/admin' || reqPath.startsWith('/admin/');
+  let html = template
+    .replace(/<title>[\s\S]*?<\/title>/i, `<title>${escapeHtml(isAdminRoute ? `SPB Manager — ${shopName}` : title)}</title>`)
     .replace('</head>', `    ${headInject}\n  </head>`);
 
+  if (isAdminRoute) {
+    html = html
+      .replace(/href="\/manifest\.webmanifest"/i, 'href="/admin-manifest.webmanifest"')
+      .replace(/name="apple-mobile-web-app-title"\s+content="[^"]*"/i, 'name="apple-mobile-web-app-title" content="SPB Manager"')
+      .replace(/name="theme-color"\s+content="[^"]*"/i, 'name="theme-color" content="#D96B27"')
+      .replace('</head>', '    <meta name="robots" content="noindex, nofollow" />\n  </head>');
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
+  }
+
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
-  res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300');
+  res.setHeader(
+    'Cache-Control',
+    isAdminRoute ? 'no-store, no-cache, must-revalidate' : 'public, max-age=60, s-maxage=300'
+  );
   res.send(html);
 }
 

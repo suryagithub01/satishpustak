@@ -39,12 +39,15 @@ import {
   Star,
   ScanBarcode,
   Smartphone,
+  Camera,
+  Minus,
 } from 'lucide-react';
 import { apiFetch, formatINR, buildWhatsAppCustomerUpdateUrl, buildWhatsAppChatUrl } from '../utils/api';
 import InvoiceModal from './InvoiceModal';
 import SupplierPoTab from './SupplierPoTab';
 import BulkUploadModal from './BulkUploadModal';
 import AppAlertsTab from './AppAlertsTab';
+import MobileQuickAddModal from './MobileQuickAddModal';
 
 const BarcodeScannerModal = lazy(() => import('./BarcodeScannerModal'));
 
@@ -61,11 +64,32 @@ const STATUS_BADGE = {
 
 export default function AdminPanel({ onBackToStore, onStoreMutated }) {
   const [token, setToken] = useState(() => localStorage.getItem('spb_admin_token') || '');
-  const [loginForm, setLoginForm] = useState({ username: '', password: '' });
+  const [loginForm, setLoginForm] = useState({ username: '', password: '', rememberMe: true });
   const [loginError, setLoginError] = useState('');
   const [loggingIn, setLoggingIn] = useState(false);
 
-  const [tab, setTab] = useState('dashboard');
+  const [tab, setTab] = useState(() => {
+    if (typeof window === 'undefined') return 'dashboard';
+    const params = new URLSearchParams(window.location.search);
+    const urlTab = params.get('tab');
+    if (urlTab && ['dashboard', 'products', 'orders', 'categories', 'settings'].includes(urlTab)) {
+      return urlTab;
+    }
+    return window.innerWidth < 768 ? 'products' : 'dashboard';
+  });
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [updatingStockId, setUpdatingStockId] = useState('');
+  const [adminInstallPrompt, setAdminInstallPrompt] = useState(null);
+  const [isAdminStandalone, setIsAdminStandalone] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    return (
+      window.matchMedia?.('(display-mode: standalone)')?.matches ||
+      window.navigator?.standalone === true
+    );
+  });
+  const [adminInstallDismissed, setAdminInstallDismissed] = useState(
+    () => sessionStorage.getItem('spb_admin_pwa_dismissed') === '1'
+  );
   const [loading, setLoading] = useState(false);
   const [toast, setToast] = useState('');
 
@@ -338,7 +362,103 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
     }
   };
 
-  const handleLogout = () => {
+  // Switch page manifest to Admin-only PWA manifest & capture install prompt
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    document.title = 'SPB Manager — Shop Admin';
+    const manifestLink = document.querySelector('link[rel="manifest"]');
+    const prevHref = manifestLink?.getAttribute('href');
+    if (manifestLink) manifestLink.setAttribute('href', '/admin-manifest.webmanifest');
+
+    const onBeforeInstall = (e) => {
+      e.preventDefault();
+      setAdminInstallPrompt(e);
+    };
+    const onInstalled = () => {
+      setAdminInstallPrompt(null);
+      setIsAdminStandalone(true);
+      showToast('SPB Manager App installed on your home screen!');
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    window.addEventListener('appinstalled', onInstalled);
+
+    return () => {
+      if (manifestLink && prevHref) manifestLink.setAttribute('href', prevHref);
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+      window.removeEventListener('appinstalled', onInstalled);
+    };
+  }, []);
+
+  // Silently refresh 30-day sliding admin session & handle ?action=quick-add Home Screen shortcut
+  useEffect(() => {
+    if (!token) return;
+    apiFetch('/api/admin/refresh-token', { method: 'POST' })
+      .then((res) => {
+        if (res?.token) {
+          localStorage.setItem('spb_admin_token', res.token);
+        }
+      })
+      .catch(() => {});
+
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('action') === 'quick-add') {
+      setTab('products');
+      setQuickAddOpen(true);
+      window.history.replaceState({}, '', '/admin');
+    }
+  }, [token]);
+
+  const handleInstallAdminApp = async () => {
+    if (isAdminStandalone) {
+      showToast('SPB Manager App is already installed!');
+      return;
+    }
+    if (adminInstallPrompt) {
+      adminInstallPrompt.prompt();
+      const choice = await adminInstallPrompt.userChoice.catch(() => null);
+      if (choice?.outcome === 'accepted') {
+        setAdminInstallPrompt(null);
+      }
+      return;
+    }
+    const isIos = /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
+    if (isIos) {
+      showToast('On iPhone: Tap the Share icon → "Add to Home Screen" to install SPB Manager.');
+    } else {
+      showToast('Tap browser menu (⋮) → "Install app" or "Add to Home screen" for SPB Manager.');
+    }
+  };
+
+  const handleQuickStockAdjust = async (product, delta) => {
+    const nextStock = Math.max(0, (Number(product.stock) || 0) + delta);
+    if (nextStock === Number(product.stock)) return;
+    setUpdatingStockId(product.id);
+    setProducts((prev) =>
+      prev.map((p) => (p.id === product.id ? { ...p, stock: nextStock } : p))
+    );
+    try {
+      await apiFetch(`/api/admin/products/${product.id}`, {
+        method: 'PUT',
+        body: JSON.stringify({ ...product, stock: nextStock }),
+      });
+      onStoreMutated?.();
+      showToast(`Stock updated: ${product.name} → ${nextStock}`);
+    } catch (err) {
+      setProducts((prev) =>
+        prev.map((p) => (p.id === product.id ? { ...p, stock: product.stock } : p))
+      );
+      showToast(err.message || 'Could not update stock');
+    } finally {
+      setUpdatingStockId('');
+    }
+  };
+
+  const handleLogout = async () => {
+    try {
+      await apiFetch('/api/admin/logout', { method: 'POST' });
+    } catch {
+      // still clear local session even if network/token already expired
+    }
     localStorage.removeItem('spb_admin_token');
     setToken('');
   };
@@ -814,6 +934,15 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
                 className="w-full rounded-xl border border-[#E2D9CB] px-3.5 py-2.5 text-sm focus:border-[#1E3A5F] focus:outline-none"
               />
             </div>
+            <label className="flex items-center gap-2 text-xs font-medium text-[#4B5563] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={loginForm.rememberMe !== false}
+                onChange={(e) => setLoginForm({ ...loginForm, rememberMe: e.target.checked })}
+                className="h-4 w-4 rounded border-[#E2D9CB] text-[#1E3A5F]"
+              />
+              Keep me signed in on this phone (30 days)
+            </label>
             <button
               type="submit"
               disabled={loggingIn}
@@ -1082,7 +1211,7 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 p-4 sm:p-6 lg:p-8 overflow-y-auto">
+      <main className="flex-1 p-4 pb-24 sm:p-6 sm:pb-24 lg:p-8 lg:pb-8 overflow-y-auto">
         {/* Desktop Admin Header with Notification Bell & Sound Toggle */}
         <div className="hidden lg:flex items-center justify-between gap-4 mb-6 pb-4 border-b border-[#E6DDD0]">
           <div className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
@@ -1400,8 +1529,16 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
                   Bulk Upload
                 </button>
                 <button
+                  type="button"
+                  onClick={() => setQuickAddOpen(true)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#D96B27] px-4 py-2.5 text-xs sm:text-sm font-bold text-white shadow-sm hover:bg-[#C15B1D] cursor-pointer"
+                >
+                  <Camera className="h-4 w-4" />
+                  Snap &amp; Add Product
+                </button>
+                <button
                   onClick={openNewProduct}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#1E3A5F] px-4 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-[#162C49]"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#1E3A5F] px-4 py-2.5 text-xs sm:text-sm font-semibold text-white hover:bg-[#162C49] cursor-pointer"
                 >
                   <Plus className="h-4 w-4" />
                   Add Product
@@ -1409,7 +1546,138 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
               </div>
             </div>
 
-            <div className="overflow-x-auto rounded-2xl border border-[#EAE2D6] bg-white">
+            {/* Mobile Install SPB Manager App Banner */}
+            {!isAdminStandalone && !adminInstallDismissed && (
+              <div className="flex items-center justify-between gap-3 rounded-2xl border border-[#D96B27]/30 bg-gradient-to-r from-[#FFF8F2] to-white px-3.5 py-3 shadow-xs lg:hidden">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#D96B27] text-white shadow-xs">
+                    <Smartphone className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-bold text-[#1E3A5F]">
+                      Install SPB Manager App
+                    </div>
+                    <div className="text-[11px] text-[#6B7280]">
+                      1-tap access from home screen — no browser or re-login
+                    </div>
+                  </div>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={handleInstallAdminApp}
+                    className="rounded-full bg-[#1E3A5F] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#162C49] cursor-pointer"
+                  >
+                    Install
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Dismiss install banner"
+                    onClick={() => {
+                      setAdminInstallDismissed(true);
+                      sessionStorage.setItem('spb_admin_pwa_dismissed', '1');
+                    }}
+                    className="p-1 text-[#9A9185] hover:text-[#1E3A5F] cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Mobile Touch-Friendly Product Cards (Zero Horizontal Scroll) */}
+            <div className="space-y-3 md:hidden">
+              {filteredAdminProducts.map((p) => (
+                <div
+                  key={`mob-${p.id}`}
+                  className="rounded-2xl border border-[#EAE2D6] bg-white p-3.5 shadow-xs"
+                >
+                  <div className="flex gap-3">
+                    <img
+                      src={p.image}
+                      alt={p.name}
+                      className="h-16 w-16 shrink-0 rounded-xl border border-[#EFE8DC] bg-[#FAF7F2] object-cover"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[10px] font-semibold uppercase tracking-wider text-[#9A9185]">
+                        {catMap[p.categoryId] || 'Stationery'}
+                      </div>
+                      <div className="line-clamp-2 text-sm font-bold leading-snug text-[#1F242D]">
+                        {p.name}
+                      </div>
+                      <div className="mt-1 flex items-baseline gap-1.5">
+                        <span className="text-sm font-bold text-[#1E3A5F]">
+                          {formatINR(p.price)}
+                        </span>
+                        {p.mrp > p.price && (
+                          <span className="text-xs text-[#9A9185] line-through">
+                            {formatINR(p.mrp)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#F3EDE3] pt-2.5">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] font-semibold text-[#6B7280]">Stock:</span>
+                      <div className="flex items-center rounded-full border border-[#E2D9CB] bg-[#FAF7F2]">
+                        <button
+                          type="button"
+                          disabled={updatingStockId === p.id || (p.stock || 0) <= 0}
+                          onClick={() => handleQuickStockAdjust(p, -1)}
+                          aria-label={`Decrease stock for ${p.name}`}
+                          className="flex h-8 w-8 items-center justify-center text-[#1E3A5F] hover:text-[#D96B27] disabled:opacity-40 cursor-pointer"
+                        >
+                          <Minus className="h-3.5 w-3.5" />
+                        </button>
+                        <span
+                          className={`min-w-8 text-center text-xs font-bold ${
+                            p.stock <= 5
+                              ? 'text-rose-600'
+                              : p.stock <= 15
+                              ? 'text-amber-700'
+                              : 'text-emerald-700'
+                          }`}
+                        >
+                          {p.stock}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={updatingStockId === p.id}
+                          onClick={() => handleQuickStockAdjust(p, 1)}
+                          aria-label={`Increase stock for ${p.name}`}
+                          className="flex h-8 w-8 items-center justify-center text-[#1E3A5F] hover:text-[#D96B27] disabled:opacity-40 cursor-pointer"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openEditProduct(p)}
+                        className="inline-flex items-center gap-1 rounded-full border border-[#E2D9CB] bg-white px-3 py-1.5 text-xs font-semibold text-[#1E3A5F] hover:bg-[#FAF7F2] cursor-pointer"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteProduct(p.id)}
+                        aria-label={`Delete ${p.name}`}
+                        className="flex h-8 w-8 items-center justify-center rounded-full border border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto rounded-2xl border border-[#EAE2D6] bg-white">
               <table className="w-full text-left text-sm">
                 <thead className="border-b border-[#EFE8DC] bg-[#FAF7F2] text-xs font-semibold uppercase text-[#6B7280]">
                   <tr>
@@ -3572,6 +3840,71 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
           />
         )}
       </Suspense>
+      <MobileQuickAddModal
+        isOpen={quickAddOpen}
+        onClose={() => setQuickAddOpen(false)}
+        categories={categories}
+        showToast={showToast}
+        onProductCreated={(createdProduct) => {
+          if (createdProduct) {
+            setProducts((prev) => [createdProduct, ...prev]);
+          }
+          onStoreMutated?.();
+        }}
+      />
+
+      {/* Mobile Bottom Navigation Bar (Thumb-Friendly Shop Manager) */}
+      <nav
+        aria-label="Mobile admin navigation"
+        className="fixed bottom-0 left-0 right-0 z-30 border-t border-[#EAE2D6] bg-white/95 px-2 py-2 shadow-[0_-8px_24px_-8px_rgba(30,58,95,0.18)] backdrop-blur-md lg:hidden"
+      >
+        <div className="mx-auto grid max-w-md grid-cols-4 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setTab('products')}
+            className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-bold transition cursor-pointer ${
+              tab === 'products' ? 'text-[#1E3A5F]' : 'text-[#8A8175]'
+            }`}
+          >
+            <Package className="h-5 w-5" />
+            <span>Products</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setQuickAddOpen(true)}
+            className="flex flex-col items-center justify-center gap-0.5 rounded-2xl bg-[#D96B27] py-1.5 text-[11px] font-bold text-white shadow-sm transition hover:bg-[#C15B1D] cursor-pointer"
+          >
+            <Camera className="h-5 w-5" />
+            <span>Quick Add</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTab('orders')}
+            className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-bold transition cursor-pointer ${
+              tab === 'orders' ? 'text-[#1E3A5F]' : 'text-[#8A8175]'
+            }`}
+          >
+            <ShoppingCart className="h-5 w-5" />
+            <span>Orders</span>
+            {orders.filter((o) => o.status === 'Pending').length > 0 && (
+              <span className="absolute right-4 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white">
+                {orders.filter((o) => o.status === 'Pending').length}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(true)}
+            className="flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-bold text-[#8A8175] transition hover:text-[#1E3A5F] cursor-pointer"
+          >
+            <Menu className="h-5 w-5" />
+            <span>More</span>
+          </button>
+        </div>
+      </nav>
     </div>
   );
 }
