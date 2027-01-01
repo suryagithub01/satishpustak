@@ -517,6 +517,7 @@ app.get('/api/store', async (_req, res) => {
   } = db.settings || {};
   const rzpKeyId = (publicSettings.razorpayKeyId || process.env.RAZORPAY_KEY_ID || '').trim();
   const rzpKeySecret = (razorpayKeySecret || process.env.RAZORPAY_KEY_SECRET || '').trim();
+  res.setHeader('Cache-Control', 'public, max-age=10, stale-while-revalidate=60');
   res.json({
     settings: {
       ...publicSettings,
@@ -914,6 +915,40 @@ app.post('/api/orders', orderRateLimit, requireCustomer, async (req, res) => {
         ],
         settings: db.settings,
       }).catch(() => null)
+    );
+  }
+
+  // Send high-priority Web Push notification to any subscribed Admin / SPB Manager phones
+  if (Array.isArray(db.adminPushSubscriptions) && db.adminPushSubscriptions.length > 0) {
+    tasks.push(
+      (async () => {
+        try {
+          const vapid = await ensureVapidKeys(db);
+          const subject = db.settings?.email
+            ? `mailto:${db.settings.email}`
+            : 'mailto:orders@satishpustakbhandar.in';
+          webpush.setVapidDetails(subject, vapid.publicKey, vapid.privateKey);
+          const itemsCount = (order.items || []).reduce((s, i) => s + (Number(i.quantity) || 1), 0);
+          const payload = JSON.stringify({
+            title: `New Order ${order.orderNumber} — ₹${Math.round(Number(order.total) || 0)}`,
+            body: `${order.customerName} • ${itemsCount} ${itemsCount === 1 ? 'item' : 'items'} • Tap to view order`,
+            url: '/admin?tab=orders',
+            vibrate: [300, 120, 300, 120, 500],
+            requireInteraction: true,
+            tag: 'spb-new-order',
+            renotify: true,
+          });
+          await Promise.all(
+            db.adminPushSubscriptions.map((sub) =>
+              webpush
+                .sendNotification({ endpoint: sub.endpoint, keys: sub.keys }, payload, { TTL: 3600 })
+                .catch(() => null)
+            )
+          );
+        } catch {
+          // non-blocking push notification
+        }
+      })()
     );
   }
 
@@ -1405,6 +1440,58 @@ app.post('/api/admin/logout', requireAdmin, async (req, res) => {
   req.db.admin.tokenVersion = (req.db.admin.tokenVersion || 1) + 1;
   await saveDB(req.db);
   res.json({ ok: true });
+});
+
+// Lightweight 5-second live polling endpoint (~200 bytes) for instant real-time order alerts
+app.get('/api/admin/live-ping', requireAdmin, (req, res) => {
+  const db = req.db;
+  const orders = db.orders || [];
+  const quotes = db.booklistQuotes || [];
+  const latest = orders[0] || null;
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    orderCount: orders.length,
+    pendingOrders: orders.filter((o) => o.status === 'Pending').length,
+    latestOrder: latest
+      ? {
+          id: latest.id,
+          orderNumber: latest.orderNumber,
+          customerName: latest.customerName,
+          total: latest.total,
+          itemsCount: (latest.items || []).reduce((s, i) => s + (Number(i.quantity) || 1), 0),
+          createdAt: latest.createdAt,
+        }
+      : null,
+    quoteCount: quotes.length,
+    latestQuoteId: quotes[0]?.id || null,
+  });
+});
+
+// Subscribe owner's phone (SPB Manager) for background high-priority new-order push notifications
+app.post('/api/admin/push/subscribe', requireAdmin, async (req, res) => {
+  const { subscription } = req.body || {};
+  const endpoint = String(subscription?.endpoint || '').trim();
+  const p256dh = String(subscription?.keys?.p256dh || '').trim();
+  const auth = String(subscription?.keys?.auth || '').trim();
+  if (!endpoint.startsWith('https://') || !p256dh || !auth) {
+    return res.status(400).json({ error: 'Valid Web Push subscription required.' });
+  }
+  const db = req.db;
+  if (!Array.isArray(db.adminPushSubscriptions)) db.adminPushSubscriptions = [];
+  const existingIdx = db.adminPushSubscriptions.findIndex((s) => s.endpoint === endpoint);
+  const record = {
+    endpoint,
+    keys: { p256dh, auth },
+    updatedAt: new Date().toISOString(),
+  };
+  if (existingIdx >= 0) {
+    db.adminPushSubscriptions[existingIdx] = record;
+  } else {
+    db.adminPushSubscriptions.unshift(record);
+    db.adminPushSubscriptions = db.adminPushSubscriptions.slice(0, 20);
+  }
+  await saveDB(db);
+  res.json({ ok: true, count: db.adminPushSubscriptions.length });
 });
 
 app.get('/api/admin/bootstrap', requireAdmin, (req, res) => {
@@ -3565,7 +3652,7 @@ async function renderSeoHtml(req, res) {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader(
     'Cache-Control',
-    isAdminRoute ? 'no-store, no-cache, must-revalidate' : 'public, max-age=60, s-maxage=300'
+    isAdminRoute ? 'no-store, no-cache, must-revalidate' : 'public, max-age=0, must-revalidate'
   );
   res.send(html);
 }

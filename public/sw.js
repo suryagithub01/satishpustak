@@ -1,6 +1,5 @@
-const CACHE_NAME = 'spb-pwa-v2';
+const CACHE_NAME = 'spb-pwa-v3';
 const STATIC_ASSETS = [
-  '/',
   '/manifest.webmanifest',
   '/icons/icon-192.png',
   '/icons/icon-512.png',
@@ -41,10 +40,10 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Network-first for HTML navigations so users always get fresh app shell
+  // Network-first (no-store) for HTML navigations so installed apps always load the latest deploy
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: 'no-store' })
         .then((res) => {
           if (res.ok) {
             const copy = res.clone();
@@ -57,7 +56,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Cache-first for static images, icons, and hashed Vite assets
+  // Cache-first for hashed Vite assets, images, and icons — never cache HTML error fallbacks
   if (
     url.pathname.startsWith('/assets/') ||
     url.pathname.startsWith('/images/') ||
@@ -68,7 +67,8 @@ self.addEventListener('fetch', (event) => {
         (cached) =>
           cached ||
           fetch(request).then((res) => {
-            if (res.ok) {
+            const ct = (res.headers.get('content-type') || '').toLowerCase();
+            if (res.ok && !ct.includes('text/html')) {
               const copy = res.clone();
               caches.open(CACHE_NAME).then((cache) => cache.put(request, copy)).catch(() => {});
             }
@@ -79,9 +79,15 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
-// Receive Web Push broadcast messages sent from Admin Panel
+// Receive Web Push messages (Customer offers & High-Priority Admin New Order Alerts)
 self.addEventListener('push', (event) => {
-  let data = { title: 'Satish Pustak Bhandar', body: 'You have a new store update!', url: '/' };
+  let data = {
+    title: 'Satish Pustak Bhandar',
+    body: 'You have a new store update!',
+    url: '/',
+    vibrate: [200, 100, 200],
+    requireInteraction: false,
+  };
   try {
     if (event.data) {
       const parsed = event.data.json();
@@ -98,7 +104,10 @@ self.addEventListener('push', (event) => {
       icon: '/icons/icon-192.png',
       badge: '/icons/icon-192.png',
       data: { url: data.url || '/' },
-      vibrate: [150, 75, 150],
+      vibrate: Array.isArray(data.vibrate) ? data.vibrate : [200, 100, 200],
+      requireInteraction: Boolean(data.requireInteraction),
+      tag: data.tag || undefined,
+      renotify: Boolean(data.renotify),
     })
   );
 });

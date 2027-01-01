@@ -43,13 +43,29 @@ import {
   Minus,
 } from 'lucide-react';
 import { apiFetch, formatINR, buildWhatsAppCustomerUpdateUrl, buildWhatsAppChatUrl } from '../utils/api';
-import InvoiceModal from './InvoiceModal';
-import SupplierPoTab from './SupplierPoTab';
-import BulkUploadModal from './BulkUploadModal';
-import AppAlertsTab from './AppAlertsTab';
-import MobileQuickAddModal from './MobileQuickAddModal';
+import {
+  unlockOrderAudio,
+  playLoudOrderBuzzer,
+  triggerStrongVibration,
+  announceNewOrderVoice,
+  fireNewOrderAlert,
+} from '../utils/orderAlerts';
 
+const InvoiceModal = lazy(() => import('./InvoiceModal'));
+const SupplierPoTab = lazy(() => import('./SupplierPoTab'));
+const BulkUploadModal = lazy(() => import('./BulkUploadModal'));
+const AppAlertsTab = lazy(() => import('./AppAlertsTab'));
+const MobileQuickAddModal = lazy(() => import('./MobileQuickAddModal'));
 const BarcodeScannerModal = lazy(() => import('./BarcodeScannerModal'));
+
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
+  return outputArray;
+}
 
 const ORDER_STATUSES = ['Pending', 'Confirmed', 'Packed', 'Shipped', 'Delivered', 'Cancelled'];
 
@@ -165,27 +181,34 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
     }
   };
 
-  const playOrderChime = (force = false) => {
-    if (!force && !soundEnabled) return;
-    try {
-      const ctx = unlockAudio();
-      if (!ctx) return;
-      const notes = [880, 1174.66, 1318.51];
-      notes.forEach((freq, idx) => {
-        const start = ctx.currentTime + idx * 0.11;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freq, start);
-        gain.gain.setValueAtTime(0.22, start);
-        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.32);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(start);
-        osc.stop(start + 0.32);
+  const [voiceEnabled, setVoiceEnabled] = useState(
+    () => localStorage.getItem('spb_admin_voice') !== 'false'
+  );
+  const [voiceLang, setVoiceLang] = useState(
+    () => localStorage.getItem('spb_admin_voice_lang') || 'en-IN'
+  );
+  const [adminPushEnabled, setAdminPushEnabled] = useState(
+    () => localStorage.getItem('spb_admin_push_enabled') === '1'
+  );
+  const [incomingOrderAlert, setIncomingOrderAlert] = useState(null);
+  const latestOrderIdRef = useRef(null);
+  const voicePrefsRef = useRef({ soundEnabled: true, voiceEnabled: true, voiceLang: 'en-IN' });
+
+  useEffect(() => {
+    voicePrefsRef.current = { soundEnabled, voiceEnabled, voiceLang };
+  }, [soundEnabled, voiceEnabled, voiceLang]);
+
+  const playOrderChime = (force = false, order = null) => {
+    if (!force && !soundEnabled && !voiceEnabled) return;
+    if (order) {
+      fireNewOrderAlert(order, {
+        soundEnabled: force ? true : soundEnabled,
+        voiceEnabled: force ? voiceEnabled : voiceEnabled,
+        voiceLang,
       });
-    } catch {
-      // Ignore audio errors if autoplay is blocked
+    } else {
+      triggerStrongVibration();
+      if (force || soundEnabled) playLoudOrderBuzzer();
     }
   };
 
@@ -194,15 +217,72 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
     setSoundEnabled(next);
     localStorage.setItem('spb_admin_sound', String(next));
     if (next) {
-      playOrderChime(true);
-      showToast('Order sound alerts enabled');
+      triggerStrongVibration();
+      playLoudOrderBuzzer();
+      showToast('Loud order buzzer enabled');
     } else {
-      showToast('Order sound alerts muted');
+      showToast('Order buzzer muted');
+    }
+  };
+
+  const toggleVoice = () => {
+    const next = !voiceEnabled;
+    setVoiceEnabled(next);
+    localStorage.setItem('spb_admin_voice', String(next));
+    if (next) {
+      announceNewOrderVoice({ orderNumber: '1025', customerName: 'Test Customer', total: 450 }, voiceLang);
+      showToast(`Voice order announcements ON (${voiceLang === 'hi-IN' ? 'Hindi' : 'English'})`);
+    } else {
+      showToast('Voice order announcements muted');
+    }
+  };
+
+  const toggleVoiceLang = () => {
+    const next = voiceLang === 'en-IN' ? 'hi-IN' : 'en-IN';
+    setVoiceLang(next);
+    localStorage.setItem('spb_admin_voice_lang', next);
+    if (voiceEnabled) {
+      announceNewOrderVoice({ orderNumber: '1025', customerName: 'Rahul', total: 450 }, next);
+    }
+    showToast(`Voice language set to ${next === 'hi-IN' ? 'Hindi' : 'English'}`);
+  };
+
+  const handleEnableAdminPush = async () => {
+    if (typeof window === 'undefined' || !('Notification' in window) || !('serviceWorker' in navigator)) {
+      showToast('Background push is not supported on this browser. Keep SPB Manager open for live voice alerts.');
+      return;
+    }
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm !== 'granted') {
+        showToast('Notification permission declined. Enable it in browser/app settings.');
+        return;
+      }
+      const { publicKey } = await apiFetch('/api/pwa/vapid-public-key');
+      if (!publicKey) return;
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(publicKey),
+        });
+      }
+      await apiFetch('/api/admin/push/subscribe', {
+        method: 'POST',
+        body: JSON.stringify({ subscription: sub.toJSON() }),
+      });
+      localStorage.setItem('spb_admin_push_enabled', '1');
+      setAdminPushEnabled(true);
+      triggerStrongVibration();
+      showToast('Background phone alerts enabled for new orders!');
+    } catch (err) {
+      showToast(err.message || 'Could not enable background alerts right now.');
     }
   };
 
   useEffect(() => {
-    const handleUnlock = () => unlockAudio();
+    const handleUnlock = () => unlockOrderAudio();
     window.addEventListener('pointerdown', handleUnlock, { passive: true });
     window.addEventListener('keydown', handleUnlock, { passive: true });
     return () => {
@@ -227,6 +307,7 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
       const nextQuotes = data.quotes || [];
       prevOrderCountRef.current = nextOrders.length;
       prevQuoteCountRef.current = nextQuotes.length;
+      latestOrderIdRef.current = nextOrders[0]?.id || null;
       const pendingItems = [
         ...nextOrders
           .filter((o) => o.status === 'Pending')
@@ -276,72 +357,65 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
   useEffect(() => {
     if (!token) return;
     loadAllAdminData();
-    const timer = setInterval(() => {
+
+    const checkLiveUpdates = async () => {
       if (document.hidden) return;
-      apiFetch('/api/admin/bootstrap')
-        .then((data) => {
-          const nextOrders = data.orders || [];
-          const nextQuotes = data.quotes || [];
-          if (
-            prevOrderCountRef.current !== null &&
-            nextOrders.length > prevOrderCountRef.current
-          ) {
-            const newCount = nextOrders.length - prevOrderCountRef.current;
-            const incoming = nextOrders.slice(0, newCount).map((o) => ({
-              id: `ord-${o.id}-${Date.now()}`,
-              type: 'order',
-              title: `New Order ${o.orderNumber}`,
-              subtitle: `${o.customerName} • ${formatINR(o.total)}`,
-              time: o.createdAt,
-              tab: 'orders',
-              read: false,
-            }));
-            setNotifications((prev) => [...incoming, ...prev].slice(0, 20));
-            playOrderChime();
-            showToast(`New order received (${nextOrders[0]?.orderNumber || ''})!`);
-            if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
-              new Notification(`New Order ${nextOrders[0]?.orderNumber || ''}`, {
-                body: `${nextOrders[0]?.customerName || 'Customer'} • ${formatINR(nextOrders[0]?.total || 0)}`,
-              });
-            }
-          } else if (
-            prevQuoteCountRef.current !== null &&
-            nextQuotes.length > prevQuoteCountRef.current
-          ) {
-            const q = nextQuotes[0];
-            setNotifications((prev) =>
-              [
-                {
-                  id: `quote-${q?.id || Date.now()}`,
-                  type: 'quote',
-                  title: `New Booklist from ${q?.customerName || 'Customer'}`,
-                  subtitle: q?.schoolOrClass || q?.phone || '',
-                  time: q?.createdAt,
-                  tab: 'quotes',
-                  read: false,
-                },
-                ...prev,
-              ].slice(0, 20)
-            );
-            playOrderChime();
-            showToast('New school booklist quote received!');
+      try {
+        const ping = await apiFetch('/api/admin/live-ping');
+        const hasNewOrder =
+          ping.latestOrder &&
+          ((latestOrderIdRef.current !== null && ping.latestOrder.id !== latestOrderIdRef.current) ||
+            (prevOrderCountRef.current !== null && ping.orderCount > prevOrderCountRef.current));
+        const hasNewQuote =
+          prevQuoteCountRef.current !== null && ping.quoteCount > prevQuoteCountRef.current;
+
+        if (hasNewOrder) {
+          latestOrderIdRef.current = ping.latestOrder.id;
+          prevOrderCountRef.current = ping.orderCount;
+          setIncomingOrderAlert(ping.latestOrder);
+          fireNewOrderAlert(ping.latestOrder, voicePrefsRef.current);
+          setNotifications((prev) =>
+            [
+              {
+                id: `ord-${ping.latestOrder.id}-${Date.now()}`,
+                type: 'order',
+                title: `New Order ${ping.latestOrder.orderNumber}`,
+                subtitle: `${ping.latestOrder.customerName} • ${formatINR(ping.latestOrder.total)}`,
+                time: ping.latestOrder.createdAt,
+                tab: 'orders',
+                read: false,
+              },
+              ...prev,
+            ].slice(0, 20)
+          );
+          showToast(`New order received (${ping.latestOrder.orderNumber})!`);
+          if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+            new Notification(`New Order ${ping.latestOrder.orderNumber}`, {
+              body: `${ping.latestOrder.customerName} • ${formatINR(ping.latestOrder.total)}`,
+            });
           }
-          prevOrderCountRef.current = nextOrders.length;
-          prevQuoteCountRef.current = nextQuotes.length;
-          setDashboard(data.dashboard);
-          setProducts(data.products || []);
-          setCategories(data.categories || []);
-          setOrders(nextOrders);
-          setCoupons(data.coupons || []);
-          setQuotes(nextQuotes);
-          setCustomers(data.customers || []);
-          setSuppliers(data.suppliers || []);
-          setPurchaseOrders(data.purchaseOrders || []);
-          setAppNotifications(data.appNotifications || []);
-        })
-        .catch(() => {});
-    }, 20000);
-    return () => clearInterval(timer);
+          await loadAllAdminData({ silent: true });
+        } else if (hasNewQuote) {
+          prevQuoteCountRef.current = ping.quoteCount;
+          triggerStrongVibration();
+          if (voicePrefsRef.current.soundEnabled) playLoudOrderBuzzer();
+          showToast('New school booklist quote received!');
+          await loadAllAdminData({ silent: true });
+        }
+      } catch {
+        // ignore transient polling errors
+      }
+    };
+
+    const timer = setInterval(checkLiveUpdates, 5000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') checkLiveUpdates();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [token]);
 
   const handleLogin = async (e) => {
@@ -1040,18 +1114,23 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
       </button>
 
       {bellOpen && (
-        <div className="absolute right-0 mt-2 w-80 max-w-[90vw] rounded-2xl border border-[#EAE2D6] bg-white p-3 text-[#1F242D] shadow-xl z-50">
+        <div className="fixed left-3 right-3 top-16 sm:absolute sm:left-auto sm:right-0 sm:top-auto sm:mt-2 sm:w-80 rounded-2xl border border-[#EAE2D6] bg-white p-3 text-[#1F242D] shadow-xl z-50">
           <div className="flex items-center justify-between border-b border-[#EFE8DC] pb-2">
             <span className="font-display text-sm font-bold text-[#1E3A5F]">
-              Notifications ({unreadCount})
+              Live Order Alerts ({unreadCount})
             </span>
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => playOrderChime(true)}
-                className="text-[11px] font-semibold text-[#D96B27] hover:underline"
+                onClick={() =>
+                  fireNewOrderAlert(
+                    { orderNumber: '1025', customerName: 'Rahul', total: 450 },
+                    { soundEnabled: true, voiceEnabled: true, voiceLang }
+                  )
+                }
+                className="text-[11px] font-bold text-[#D96B27] hover:underline cursor-pointer"
               >
-                Test Sound
+                Test Voice &amp; Buzzer
               </button>
               {unreadCount > 0 && (
                 <button
@@ -1059,13 +1138,48 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
                   onClick={() =>
                     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
                   }
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1E3A5F] hover:underline"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1E3A5F] hover:underline cursor-pointer"
                 >
                   <CheckCheck className="h-3.5 w-3.5" />
                   Mark read
                 </button>
               )}
             </div>
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 rounded-xl bg-[#FAF7F2] px-2.5 py-2 text-[11px]">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={toggleVoice}
+                className={`rounded-full px-2.5 py-1 font-bold transition cursor-pointer ${
+                  voiceEnabled
+                    ? 'bg-[#1E3A5F] text-white'
+                    : 'border border-[#E2D9CB] bg-white text-[#6B7280]'
+                }`}
+              >
+                Voice: {voiceEnabled ? 'ON' : 'OFF'}
+              </button>
+              <button
+                type="button"
+                onClick={toggleVoiceLang}
+                className="rounded-full border border-[#E2D9CB] bg-white px-2.5 py-1 font-bold text-[#1E3A5F] hover:bg-[#EFE8DC] cursor-pointer"
+                title="Switch voice announcement language"
+              >
+                {voiceLang === 'hi-IN' ? 'Hindi' : 'English'}
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={handleEnableAdminPush}
+              className={`rounded-full px-2.5 py-1 font-bold transition cursor-pointer ${
+                adminPushEnabled
+                  ? 'bg-emerald-100 text-emerald-800'
+                  : 'bg-[#D96B27] text-white hover:bg-[#C15B1D]'
+              }`}
+            >
+              {adminPushEnabled ? 'Phone Push ON' : 'Enable Phone Push'}
+            </button>
           </div>
 
           <div className="mt-2 max-h-64 overflow-y-auto divide-y divide-[#F3EDE2]">
@@ -1212,6 +1326,44 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
 
       {/* Main Content */}
       <main className="flex-1 p-4 pb-24 sm:p-6 sm:pb-24 lg:p-8 lg:pb-8 overflow-y-auto">
+        {/* Pulsing Real-Time New Order Alert Banner */}
+        {incomingOrderAlert && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#D96B27] bg-gradient-to-r from-[#1E3A5F] to-[#142740] px-4 py-3 text-white shadow-xl">
+            <div className="flex items-center gap-3 min-w-0">
+              <span className="flex h-10 w-10 shrink-0 animate-bounce items-center justify-center rounded-xl bg-[#D96B27] text-white">
+                <Bell className="h-5 w-5" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-xs font-bold uppercase tracking-wider text-[#FDE6C4]">
+                  New Order Received!
+                </div>
+                <div className="truncate text-sm font-bold">
+                  {incomingOrderAlert.orderNumber} • {incomingOrderAlert.customerName} •{' '}
+                  {formatINR(incomingOrderAlert.total)}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setTab('orders');
+                  setIncomingOrderAlert(null);
+                }}
+                className="rounded-full bg-[#D96B27] px-4 py-2 text-xs font-bold text-white hover:bg-[#C15B1D] cursor-pointer"
+              >
+                View Order
+              </button>
+              <button
+                type="button"
+                onClick={() => setIncomingOrderAlert(null)}
+                className="rounded-full border border-white/25 bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/20 cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
         {/* Desktop Admin Header with Notification Bell & Sound Toggle */}
         <div className="hidden lg:flex items-center justify-between gap-4 mb-6 pb-4 border-b border-[#E6DDD0]">
           <div className="text-xs font-semibold uppercase tracking-wider text-[#6B7280]">
@@ -1964,17 +2116,19 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
 
         {/* SUPPLIERS & WHATSAPP PO TAB */}
         {tab === 'suppliers' && (
-          <SupplierPoTab
-            suppliers={suppliers}
-            purchaseOrders={purchaseOrders}
-            products={products}
-            settings={settings}
-            onMutated={() => {
-              loadAllAdminData();
-              onStoreMutated();
-            }}
-            showToast={showToast}
-          />
+          <Suspense fallback={<div className="py-12 text-center text-sm text-[#6B7280]">Loading suppliers...</div>}>
+            <SupplierPoTab
+              suppliers={suppliers}
+              purchaseOrders={purchaseOrders}
+              products={products}
+              settings={settings}
+              onMutated={() => {
+                loadAllAdminData();
+                onStoreMutated();
+              }}
+              showToast={showToast}
+            />
+          </Suspense>
         )}
 
         {/* CUSTOMERS & UPSELL CRM TAB */}
@@ -2554,12 +2708,14 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
 
         {/* APP INSTALLS & MESSAGE NOTIFICATIONS TAB */}
         {tab === 'app-alerts' && (
-          <AppAlertsTab
-            pwaSummary={dashboard?.pwaSummary}
-            appNotifications={appNotifications}
-            onUpdated={() => loadAllAdminData({ silent: true })}
-            showToast={showToast}
-          />
+          <Suspense fallback={<div className="py-12 text-center text-sm text-[#6B7280]">Loading alerts...</div>}>
+            <AppAlertsTab
+              pwaSummary={dashboard?.pwaSummary}
+              appNotifications={appNotifications}
+              onUpdated={() => loadAllAdminData({ silent: true })}
+              showToast={showToast}
+            />
+          </Suspense>
         )}
 
         {/* SETTINGS TAB */}
@@ -3504,12 +3660,16 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
       </main>
 
       {/* PRINTABLE INVOICE & PARCEL SLIP MODAL */}
-      <InvoiceModal
-        order={invoiceOrder}
-        settings={settings}
-        initialMode={invoiceMode}
-        onClose={() => setInvoiceOrder(null)}
-      />
+      {invoiceOrder && (
+        <Suspense fallback={null}>
+          <InvoiceModal
+            order={invoiceOrder}
+            settings={settings}
+            initialMode={invoiceMode}
+            onClose={() => setInvoiceOrder(null)}
+          />
+        </Suspense>
+      )}
 
       {/* ADD / EDIT PRODUCT MODAL */}
       {editingProduct && (
@@ -3816,17 +3976,19 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
           </div>
         </div>
       )}
-      <BulkUploadModal
-        isOpen={bulkUploadOpen}
-        onClose={() => setBulkUploadOpen(false)}
-        categories={categories}
-        existingProducts={products}
-        showToast={showToast}
-        onImported={async () => {
-          await Promise.all([loadAllAdminData(), onStoreMutated()]);
-        }}
-      />
       <Suspense fallback={null}>
+        {bulkUploadOpen && (
+          <BulkUploadModal
+            isOpen={bulkUploadOpen}
+            onClose={() => setBulkUploadOpen(false)}
+            categories={categories}
+            existingProducts={products}
+            showToast={showToast}
+            onImported={async () => {
+              await Promise.all([loadAllAdminData(), onStoreMutated()]);
+            }}
+          />
+        )}
         {scannerOpen && (
           <BarcodeScannerModal
             isOpen={scannerOpen}
@@ -3839,19 +4001,21 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
             showToast={showToast}
           />
         )}
+        {quickAddOpen && (
+          <MobileQuickAddModal
+            isOpen={quickAddOpen}
+            onClose={() => setQuickAddOpen(false)}
+            categories={categories}
+            showToast={showToast}
+            onProductCreated={(createdProduct) => {
+              if (createdProduct) {
+                setProducts((prev) => [createdProduct, ...prev]);
+              }
+              onStoreMutated?.();
+            }}
+          />
+        )}
       </Suspense>
-      <MobileQuickAddModal
-        isOpen={quickAddOpen}
-        onClose={() => setQuickAddOpen(false)}
-        categories={categories}
-        showToast={showToast}
-        onProductCreated={(createdProduct) => {
-          if (createdProduct) {
-            setProducts((prev) => [createdProduct, ...prev]);
-          }
-          onStoreMutated?.();
-        }}
-      />
 
       {/* Mobile Bottom Navigation Bar (Thumb-Friendly Shop Manager) */}
       <nav
