@@ -115,15 +115,11 @@ export default function MobileQuickAddModal({
       const compressed = await compressImage(rawFile);
       setLastPhotoFile(compressed);
       const fd = new FormData();
-      fd.append('file', compressed);
-      const token = localStorage.getItem('spb_admin_token') || '';
-      const res = await fetch('/api/admin/upload', {
+      fd.append('image', compressed, compressed.name || 'product-photo.jpg');
+      const data = await apiFetch('/api/admin/upload', {
         method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
         body: fd,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Photo upload failed');
       setImageUrl(data.url);
     } catch (err) {
       setError(err.message || 'Could not upload photo. Please try again.');
@@ -141,15 +137,11 @@ export default function MobileQuickAddModal({
     setAiFilling(true);
     try {
       const fd = new FormData();
-      fd.append('file', lastPhotoFile);
-      const token = localStorage.getItem('spb_admin_token') || '';
-      const res = await fetch('/api/admin/ai-scan-product', {
+      fd.append('image', lastPhotoFile, lastPhotoFile.name || 'product-photo.jpg');
+      const data = await apiFetch('/api/admin/ai-scan-product', {
         method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
         body: fd,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'AI auto-fill unavailable');
       const s = data.suggestion || {};
       if (s.name) setName(s.name);
       if (s.categoryId) setCategoryId(s.categoryId);
