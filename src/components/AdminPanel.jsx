@@ -190,6 +190,9 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
   const [adminPushEnabled, setAdminPushEnabled] = useState(
     () => localStorage.getItem('spb_admin_push_enabled') === '1'
   );
+  const [adminPushDismissed, setAdminPushDismissed] = useState(
+    () => sessionStorage.getItem('spb_admin_push_dismissed') === '1'
+  );
   const [incomingOrderAlert, setIncomingOrderAlert] = useState(null);
   const latestOrderIdRef = useRef(null);
   const voicePrefsRef = useRef({ soundEnabled: true, voiceEnabled: true, voiceLang: 'en-IN' });
@@ -1231,7 +1234,9 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
             <div className="truncate font-display text-base font-bold">
               {settings?.shopName || 'Satish Pustak Bhandar'}
             </div>
-            <div className="text-[10px] uppercase tracking-wider text-white/65">Admin Panel</div>
+            <div className="text-[10px] uppercase tracking-wider text-white/65">
+              {isAdminStandalone ? 'SPB Manager' : 'Admin Panel'}
+            </div>
           </div>
         </div>
         <div className="flex items-center gap-1.5">
@@ -1239,31 +1244,18 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
             type="button"
             onClick={toggleSound}
             aria-label={soundEnabled ? 'Mute order sound' : 'Enable order sound'}
-            className="rounded-full bg-white/10 p-2 text-white hover:bg-white/20"
+            className="rounded-full bg-white/10 p-2 text-white hover:bg-white/20 cursor-pointer"
           >
             {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
           </button>
           {renderBellButton(true)}
-          <button
-            onClick={onBackToStore}
-            className="rounded-full bg-white/10 px-3 py-1.5 text-xs font-semibold text-white"
-          >
-            Store
-          </button>
-          <button
-            onClick={() => setMobileNavOpen((o) => !o)}
-            className="rounded-lg bg-white/10 p-2 text-white"
-            aria-label="Toggle admin menu"
-          >
-            {mobileNavOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-          </button>
         </div>
       </div>
 
-      {/* Sidebar (Desktop always visible, Mobile slide-down drawer) */}
+      {/* Sidebar (Desktop always visible; Mobile slide-down drawer hidden in installed app) */}
       <aside
         className={`${
-          mobileNavOpen ? 'flex' : 'hidden'
+          !isAdminStandalone && mobileNavOpen ? 'flex' : 'hidden'
         } lg:flex w-full lg:w-64 shrink-0 bg-[#1E3A5F] text-white flex-col justify-between lg:sticky lg:top-0 lg:h-screen`}
       >
         <div>
@@ -1309,7 +1301,7 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
         <div className="border-t border-white/10 p-3 flex lg:flex-col gap-2">
           <button
             onClick={onBackToStore}
-            className="flex flex-1 items-center justify-center lg:justify-start gap-2 rounded-xl bg-white/10 px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-white/20"
+            className="hidden lg:flex flex-1 items-center justify-start gap-2 rounded-xl bg-white/10 px-3.5 py-2.5 text-xs font-semibold text-white hover:bg-white/20 cursor-pointer"
           >
             <ArrowLeft className="h-4 w-4" />
             View Storefront
@@ -1326,6 +1318,49 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
 
       {/* Main Content */}
       <main className="flex-1 p-4 pb-24 sm:p-6 sm:pb-24 lg:p-8 lg:pb-8 overflow-y-auto">
+        {/* 1-Tap Lock-Screen / Closed-App Order Alerts Banner (Mobile) */}
+        {!adminPushEnabled &&
+          !adminPushDismissed &&
+          typeof window !== 'undefined' &&
+          'Notification' in window &&
+          'serviceWorker' in navigator && (
+            <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-[#1E3A5F]/20 bg-white px-3.5 py-3 shadow-xs lg:hidden">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#1E3A5F] text-[#FDE6C4] shadow-xs">
+                  <Bell className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="truncate text-xs font-bold text-[#1E3A5F]">
+                    Enable Lock-Screen Order Alerts
+                  </div>
+                  <div className="text-[11px] text-[#6B7280]">
+                    Get vibration &amp; alert even when phone is locked or app is closed
+                  </div>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={handleEnableAdminPush}
+                  className="rounded-full bg-[#D96B27] px-3 py-1.5 text-[11px] font-bold text-white hover:bg-[#C15B1D] cursor-pointer"
+                >
+                  Enable
+                </button>
+                <button
+                  type="button"
+                  aria-label="Dismiss lock-screen alerts banner"
+                  onClick={() => {
+                    setAdminPushDismissed(true);
+                    sessionStorage.setItem('spb_admin_push_dismissed', '1');
+                  }}
+                  className="p-1 text-[#9A9185] hover:text-[#1E3A5F] cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
         {/* Pulsing Real-Time New Order Alert Banner */}
         {incomingOrderAlert && (
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-[#D96B27] bg-gradient-to-r from-[#1E3A5F] to-[#142740] px-4 py-3 text-white shadow-xl">
@@ -4059,14 +4094,29 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={() => setMobileNavOpen(true)}
-            className="flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-bold text-[#8A8175] transition hover:text-[#1E3A5F] cursor-pointer"
-          >
-            <Menu className="h-5 w-5" />
-            <span>More</span>
-          </button>
+          {isAdminStandalone ? (
+            <button
+              type="button"
+              onClick={() => setTab('settings')}
+              className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-bold transition cursor-pointer ${
+                tab === 'settings' ? 'text-[#1E3A5F]' : 'text-[#8A8175]'
+              }`}
+            >
+              <Settings className="h-5 w-5" />
+              <span>Settings</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen((o) => !o)}
+              className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-bold transition cursor-pointer ${
+                mobileNavOpen ? 'text-[#1E3A5F]' : 'text-[#8A8175] hover:text-[#1E3A5F]'
+              }`}
+            >
+              {mobileNavOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+              <span>More</span>
+            </button>
+          )}
         </div>
       </nav>
     </div>
