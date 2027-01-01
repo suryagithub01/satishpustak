@@ -1,4 +1,4 @@
-const CACHE_NAME = 'spb-pwa-v3';
+const CACHE_NAME = 'spb-pwa-v4';
 const STATIC_ASSETS = [
   '/manifest.webmanifest',
   '/icons/icon-192.png',
@@ -79,14 +79,15 @@ self.addEventListener('fetch', (event) => {
   }
 });
 
-// Receive Web Push messages (Customer offers & High-Priority Admin New Order Alerts)
+// Receive High-Priority Web Push messages even when phone is locked or app is closed
 self.addEventListener('push', (event) => {
   let data = {
     title: 'Satish Pustak Bhandar',
     body: 'You have a new store update!',
     url: '/',
-    vibrate: [200, 100, 200],
-    requireInteraction: false,
+    vibrate: [300, 120, 300, 120, 500],
+    requireInteraction: true,
+    renotify: true,
   };
   try {
     if (event.data) {
@@ -98,18 +99,29 @@ self.addEventListener('push', (event) => {
     if (text) data.body = text;
   }
 
-  event.waitUntil(
-    self.registration.showNotification(data.title || 'Satish Pustak Bhandar', {
-      body: data.body || '',
-      icon: '/icons/icon-192.png',
-      badge: '/icons/icon-192.png',
-      data: { url: data.url || '/' },
-      vibrate: Array.isArray(data.vibrate) ? data.vibrate : [200, 100, 200],
-      requireInteraction: Boolean(data.requireInteraction),
-      tag: data.tag || undefined,
-      renotify: Boolean(data.renotify),
+  const showNotif = self.registration.showNotification(data.title || 'Satish Pustak Bhandar', {
+    body: data.body || '',
+    icon: '/icons/icon-192.png',
+    badge: '/icons/icon-192.png',
+    data: { url: data.url || '/' },
+    vibrate: Array.isArray(data.vibrate) ? data.vibrate : [300, 120, 300, 120, 500],
+    requireInteraction: Boolean(data.requireInteraction),
+    tag: data.tag || 'spb-alert',
+    renotify: data.renotify !== false,
+    silent: false,
+  });
+
+  // Also wake any open SPB Manager window immediately so voice + buzzer fire with 0s delay
+  const notifyOpenTabs = self.clients
+    .matchAll({ type: 'window', includeUncontrolled: true })
+    .then((clientsList) => {
+      for (const client of clientsList) {
+        client.postMessage({ type: 'SPB_PUSH_RECEIVED', data });
+      }
     })
-  );
+    .catch(() => {});
+
+  event.waitUntil(Promise.all([showNotif, notifyOpenTabs]));
 });
 
 self.addEventListener('notificationclick', (event) => {

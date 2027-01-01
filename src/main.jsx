@@ -38,25 +38,66 @@ ReactDOM.createRoot(document.getElementById('root')).render(
   </React.StrictMode>
 );
 
-if ('serviceWorker' in navigator && import.meta.env.PROD) {
-  window.addEventListener('load', () => {
-    let reloadingForSw = false;
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (reloadingForSw) return;
-      reloadingForSw = true;
-      safeOneTimeReload();
-    });
+// Automatic self-update whenever a new deployment is pushed (works on both Customer & SPB Manager apps)
+let loadedBuildId = null;
+let lastVersionCheckAt = 0;
+let swRegistration = null;
 
-    navigator.serviceWorker
-      .register('/sw.js', { updateViaCache: 'none' })
-      .then((reg) => {
-        // Check for fresh deployment whenever user returns to the installed app
-        document.addEventListener('visibilitychange', () => {
-          if (document.visibilityState === 'visible') {
-            reg.update().catch(() => {});
-          }
-        });
-      })
-      .catch(() => {});
+async function checkForNewDeploy() {
+  const now = Date.now();
+  if (now - lastVersionCheckAt < 25000) return;
+  lastVersionCheckAt = now;
+  try {
+    const res = await fetch('/api/app-version', { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json();
+    const nextId = data?.buildId;
+    if (!nextId) return;
+    if (!loadedBuildId) {
+      loadedBuildId = nextId;
+      return;
+    }
+    if (nextId !== loadedBuildId) {
+      if (swRegistration) {
+        await swRegistration.update().catch(() => {});
+      }
+      safeOneTimeReload();
+    }
+  } catch {
+    // ignore offline errors
+  }
+}
+
+if (import.meta.env.PROD) {
+  window.addEventListener('load', () => {
+    checkForNewDeploy();
+
+    if ('serviceWorker' in navigator) {
+      let reloadingForSw = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (reloadingForSw) return;
+        reloadingForSw = true;
+        safeOneTimeReload();
+      });
+
+      navigator.serviceWorker
+        .register('/sw.js', { scope: '/', updateViaCache: 'none' })
+        .then((reg) => {
+          swRegistration = reg;
+        })
+        .catch(() => {});
+    }
+
+    const onReturnToApp = () => {
+      if (document.visibilityState === 'visible') {
+        swRegistration?.update().catch(() => {});
+        checkForNewDeploy();
+      }
+    };
+    document.addEventListener('visibilitychange', onReturnToApp);
+    window.addEventListener('focus', () => {
+      swRegistration?.update().catch(() => {});
+      checkForNewDeploy();
+    });
   });
 }

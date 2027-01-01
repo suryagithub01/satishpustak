@@ -190,6 +190,7 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
   const [adminPushEnabled, setAdminPushEnabled] = useState(
     () => localStorage.getItem('spb_admin_push_enabled') === '1'
   );
+  const [testingLockPush, setTestingLockPush] = useState(false);
   const [adminPushDismissed, setAdminPushDismissed] = useState(
     () => sessionStorage.getItem('spb_admin_push_dismissed') === '1'
   );
@@ -258,19 +259,25 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
     try {
       const perm = await Notification.requestPermission();
       if (perm !== 'granted') {
-        showToast('Notification permission declined. Enable it in browser/app settings.');
+        showToast('Notification permission declined. Allow notifications in Chrome / App Settings.');
         return;
       }
       const { publicKey } = await apiFetch('/api/pwa/vapid-public-key');
-      if (!publicKey) return;
+      if (!publicKey) throw new Error('Push key unavailable on server.');
+
+      // Ensure service worker is registered before waiting for ready
+      await navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' });
       const reg = await navigator.serviceWorker.ready;
-      let sub = await reg.pushManager.getSubscription();
-      if (!sub) {
-        sub = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(publicKey),
-        });
+
+      // Cleanly re-subscribe so stale/mismatched VAPID subscriptions are replaced
+      const existingSub = await reg.pushManager.getSubscription();
+      if (existingSub) {
+        await existingSub.unsubscribe().catch(() => {});
       }
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(publicKey),
+      });
       await apiFetch('/api/admin/push/subscribe', {
         method: 'POST',
         body: JSON.stringify({ subscription: sub.toJSON() }),
@@ -278,11 +285,69 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
       localStorage.setItem('spb_admin_push_enabled', '1');
       setAdminPushEnabled(true);
       triggerStrongVibration();
-      showToast('Background phone alerts enabled for new orders!');
+      showToast('Lock-screen alerts enabled! Tap "Test Lock-Screen (5s)" and lock your phone to verify.');
     } catch (err) {
       showToast(err.message || 'Could not enable background alerts right now.');
     }
   };
+
+  const handleTestLockScreenPush = async () => {
+    setTestingLockPush(true);
+    showToast('Sending test alert in 5 seconds — lock your phone now!');
+    try {
+      const res = await apiFetch('/api/admin/push/test', {
+        method: 'POST',
+        body: JSON.stringify({ delayMs: 5000 }),
+      });
+      if (res.sent > 0) {
+        showToast(`Lock-screen push delivered to ${res.sent} device(s)!`);
+      } else {
+        showToast(`Push failed (${(res.errors || []).join(', ') || 'check phone notification settings'}).`);
+      }
+    } catch (err) {
+      showToast(err.message || 'Could not send test push.');
+    } finally {
+      setTestingLockPush(false);
+    }
+  };
+
+  // Keep existing push subscription synced with server & listen for instant SW push messages
+  useEffect(() => {
+    if (!token || typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+
+    // Verify real browser push status and silently re-sync active subscription
+    if ('Notification' in window && Notification.permission === 'granted') {
+      navigator.serviceWorker.ready
+        .then((reg) => reg.pushManager.getSubscription())
+        .then((sub) => {
+          if (sub) {
+            setAdminPushEnabled(true);
+            localStorage.setItem('spb_admin_push_enabled', '1');
+            apiFetch('/api/admin/push/subscribe', {
+              method: 'POST',
+              body: JSON.stringify({ subscription: sub.toJSON() }),
+            }).catch(() => {});
+          } else {
+            setAdminPushEnabled(false);
+            localStorage.removeItem('spb_admin_push_enabled');
+          }
+        })
+        .catch(() => {});
+    }
+
+    const onSwMessage = (event) => {
+      if (event.data?.type !== 'SPB_PUSH_RECEIVED') return;
+      const order = event.data?.data?.order;
+      if (order && order.id && order.id !== latestOrderIdRef.current) {
+        latestOrderIdRef.current = order.id;
+        setIncomingOrderAlert(order);
+        fireNewOrderAlert(order, voicePrefsRef.current);
+        loadAllAdminData({ silent: true });
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
+  }, [token]);
 
   useEffect(() => {
     const handleUnlock = () => unlockOrderAudio();
@@ -1184,6 +1249,18 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
               {adminPushEnabled ? 'Phone Push ON' : 'Enable Phone Push'}
             </button>
           </div>
+          {adminPushEnabled && (
+            <button
+              type="button"
+              disabled={testingLockPush}
+              onClick={handleTestLockScreenPush}
+              className="mt-1.5 w-full rounded-xl border border-[#1E3A5F]/20 bg-[#FAF7F2] px-3 py-1.5 text-[11px] font-bold text-[#1E3A5F] hover:bg-[#EFE8DC] disabled:opacity-60 cursor-pointer"
+            >
+              {testingLockPush
+                ? 'Sending in 5s — lock your phone now...'
+                : 'Test Lock-Screen Push (5s delay)'}
+            </button>
+          )}
 
           <div className="mt-2 max-h-64 overflow-y-auto divide-y divide-[#F3EDE2]">
             {notifications.length === 0 ? (

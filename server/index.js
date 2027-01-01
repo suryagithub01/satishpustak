@@ -16,6 +16,9 @@ const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..');
 const UPLOADS_DIR = process.env.VERCEL ? '/tmp/spb-uploads' : path.join(__dirname, 'uploads');
 const DIST_DIR = path.join(ROOT_DIR, 'dist');
+const SERVER_BUILD_ID = String(
+  process.env.VERCEL_GIT_COMMIT_SHA || process.env.VERCEL_DEPLOYMENT_ID || `local-${Date.now()}`
+).slice(0, 24);
 
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
@@ -502,6 +505,11 @@ function buildDashboardData(db) {
 // PUBLIC STOREFRONT ENDPOINTS
 // ==========================================
 
+app.get('/api/app-version', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.json({ buildId: SERVER_BUILD_ID });
+});
+
 app.get('/api/store', async (_req, res) => {
   const db = await loadDB();
   const {
@@ -937,14 +945,37 @@ app.post('/api/orders', orderRateLimit, requireCustomer, async (req, res) => {
             requireInteraction: true,
             tag: 'spb-new-order',
             renotify: true,
+            order: {
+              id: order.id,
+              orderNumber: order.orderNumber,
+              customerName: order.customerName,
+              total: order.total,
+              itemsCount,
+              createdAt: order.createdAt,
+            },
           });
+          const expiredAdminEndpoints = new Set();
           await Promise.all(
-            db.adminPushSubscriptions.map((sub) =>
-              webpush
-                .sendNotification({ endpoint: sub.endpoint, keys: sub.keys }, payload, { TTL: 3600 })
-                .catch(() => null)
-            )
+            db.adminPushSubscriptions.map(async (sub) => {
+              try {
+                await webpush.sendNotification(
+                  { endpoint: sub.endpoint, keys: sub.keys },
+                  payload,
+                  { TTL: 3600, urgency: 'high' }
+                );
+              } catch (err) {
+                if (err?.statusCode === 404 || err?.statusCode === 410) {
+                  expiredAdminEndpoints.add(sub.endpoint);
+                }
+              }
+            })
           );
+          if (expiredAdminEndpoints.size > 0) {
+            db.adminPushSubscriptions = db.adminPushSubscriptions.filter(
+              (s) => !expiredAdminEndpoints.has(s.endpoint)
+            );
+            await saveDB(db).catch(() => null);
+          }
         } catch {
           // non-blocking push notification
         }
@@ -1492,6 +1523,70 @@ app.post('/api/admin/push/subscribe', requireAdmin, async (req, res) => {
   }
   await saveDB(db);
   res.json({ ok: true, count: db.adminPushSubscriptions.length });
+});
+
+// Send a real high-priority test push (optional 5s delay so owner can lock phone to verify)
+app.post('/api/admin/push/test', requireAdmin, async (req, res) => {
+  const db = req.db;
+  const subs = Array.isArray(db.adminPushSubscriptions) ? db.adminPushSubscriptions : [];
+  if (subs.length === 0) {
+    return res.status(400).json({
+      error: 'No phone subscribed yet. Tap "Enable Phone Push" first, then try again.',
+    });
+  }
+  const rawDelay = Number(req.body?.delayMs);
+  const delayMs = Number.isFinite(rawDelay) ? Math.min(6000, Math.max(0, rawDelay)) : 0;
+  if (delayMs > 0) {
+    await new Promise((r) => setTimeout(r, delayMs));
+  }
+
+  const vapid = await ensureVapidKeys(db);
+  const subject = db.settings?.email
+    ? `mailto:${db.settings.email}`
+    : 'mailto:orders@satishpustakbhandar.in';
+  webpush.setVapidDetails(subject, vapid.publicKey, vapid.privateKey);
+
+  const payload = JSON.stringify({
+    title: 'Test Order Alert — SPB Manager',
+    body: 'Lock-screen & background order alerts are working on this phone!',
+    url: '/admin?tab=orders',
+    vibrate: [300, 120, 300, 120, 500],
+    requireInteraction: true,
+    tag: 'spb-test-order',
+    renotify: true,
+    isTest: true,
+  });
+
+  let sent = 0;
+  let failed = 0;
+  const errors = [];
+  const expiredEndpoints = new Set();
+
+  await Promise.all(
+    subs.map(async (sub) => {
+      try {
+        await webpush.sendNotification(
+          { endpoint: sub.endpoint, keys: sub.keys },
+          payload,
+          { TTL: 300, urgency: 'high' }
+        );
+        sent++;
+      } catch (err) {
+        failed++;
+        errors.push(err?.statusCode ? `HTTP ${err.statusCode}` : err?.message || 'Push failed');
+        if (err?.statusCode === 404 || err?.statusCode === 410) {
+          expiredEndpoints.add(sub.endpoint);
+        }
+      }
+    })
+  );
+
+  if (expiredEndpoints.size > 0) {
+    db.adminPushSubscriptions = subs.filter((s) => !expiredEndpoints.has(s.endpoint));
+    await saveDB(db);
+  }
+
+  res.json({ ok: sent > 0, sent, failed, devices: db.adminPushSubscriptions.length, errors });
 });
 
 app.get('/api/admin/bootstrap', requireAdmin, (req, res) => {
