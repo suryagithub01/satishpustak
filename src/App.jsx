@@ -494,6 +494,33 @@ export default function App() {
     setCart((prev) => prev.filter((i) => i.productId !== productId));
   };
 
+  const handleOpenCheckout = () => {
+    setCartOpen(false);
+    setCheckoutOpen(true);
+    trackGaEvent('begin_checkout', {
+      currency: 'INR',
+      value: cart.reduce((s, i) => s + i.price * i.quantity, 0),
+      items: cart.map((i) => ({
+        item_id: i.productId,
+        item_name: i.name,
+        price: i.price,
+        quantity: i.quantity,
+      })),
+    });
+  };
+
+  const handleBuyNow = (product, qty = 1) => {
+    handleAddToCart(product, qty);
+    setSelectedProduct(null);
+    if (window.location.pathname.startsWith('/product/')) {
+      const restoreUrl = selectedCategorySlug
+        ? `/category/${encodeURIComponent(selectedCategorySlug)}`
+        : '/';
+      window.history.pushState({}, '', restoreUrl);
+    }
+    setCheckoutOpen(true);
+  };
+
   const handleOrderPlaced = (data) => {
     setCart([]);
     loadStore();
@@ -588,9 +615,20 @@ export default function App() {
       <Navbar
         settings={settings}
         user={user}
+        products={products}
+        categories={categories}
+        cart={cart}
         searchQuery={searchQuery}
         setSearchQuery={setSearchQuery}
         cartCount={cartCount}
+        onAddToCart={handleAddToCart}
+        onUpdateQty={handleUpdateQty}
+        onSelectProduct={(p) => {
+          setSelectedProduct(p);
+          if (p) {
+            window.history.pushState({}, '', `/product/${encodeURIComponent(getProductSlug(p))}`);
+          }
+        }}
         onOpenCart={() => setCartOpen(true)}
         onOpenTracker={() => setTrackerOpen(true)}
         onOpenAuth={() => {
@@ -610,6 +648,7 @@ export default function App() {
           settings={settings}
           categories={categories}
           products={products}
+          cart={cart}
           searchQuery={searchQuery}
           setSearchQuery={setSearchQuery}
           selectedCategorySlug={selectedCategorySlug}
@@ -619,6 +658,7 @@ export default function App() {
             window.history.pushState({}, '', nextUrl);
           }}
           onAddToCart={handleAddToCart}
+          onUpdateQty={handleUpdateQty}
           onSelectProduct={(p) => {
             setSelectedProduct(p);
             if (p) {
@@ -658,6 +698,7 @@ export default function App() {
               }
             }}
             onAddToCart={handleAddToCart}
+            onBuyNow={handleBuyNow}
             onProductUpdated={(updated) => {
               setSelectedProduct(updated);
               setProducts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
@@ -673,20 +714,7 @@ export default function App() {
             settings={settings}
             onUpdateQty={handleUpdateQty}
             onRemove={handleRemoveCart}
-            onCheckout={() => {
-              setCartOpen(false);
-              setCheckoutOpen(true);
-              trackGaEvent('begin_checkout', {
-                currency: 'INR',
-                value: cart.reduce((s, i) => s + i.price * i.quantity, 0),
-                items: cart.map((i) => ({
-                  item_id: i.productId,
-                  item_name: i.name,
-                  price: i.price,
-                  quantity: i.quantity,
-                })),
-              });
-            }}
+            onCheckout={handleOpenCheckout}
           />
         )}
 
@@ -889,10 +917,10 @@ export default function App() {
             <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
-                onClick={() => setCartOpen(true)}
+                onClick={handleOpenCheckout}
                 className="inline-flex items-center gap-1 rounded-full bg-white px-3.5 py-2 text-xs font-bold text-[#1E3A5F] shadow-xs transition hover:bg-[#FAF7F2] cursor-pointer"
               >
-                View Cart
+                Checkout
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
               <button

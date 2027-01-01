@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ShoppingBag,
   MessageCircle,
@@ -24,6 +24,11 @@ import {
   Download,
   Bell,
   CheckCircle2,
+  Plus,
+  Minus,
+  ChevronLeft,
+  ChevronRight,
+  Flame,
 } from 'lucide-react';
 import { formatINR, buildWhatsAppChatUrl, buildWhatsAppProductUrl, getProductSlug, slugify } from '../utils/api';
 import LegalPolicyModal from './LegalPolicyModal';
@@ -42,11 +47,13 @@ export default function Storefront({
   settings,
   categories,
   products,
+  cart = [],
   searchQuery,
   setSearchQuery,
   selectedCategorySlug = '',
   onSelectCategorySlug,
   onAddToCart,
+  onUpdateQty,
   onSelectProduct,
   onOpenTracker,
   onOpenBooklist,
@@ -61,6 +68,7 @@ export default function Storefront({
   const [selectedCategory, setSelectedCategory] = useState('all');
   const [sortBy, setSortBy] = useState('featured');
   const [activePolicy, setActivePolicy] = useState(null);
+  const newCollectionRailRef = useRef(null);
 
   useEffect(() => {
     if (!selectedCategorySlug) {
@@ -78,6 +86,53 @@ export default function Storefront({
     for (const c of categories) map[c.id] = c.name;
     return map;
   }, [categories]);
+
+  const cartQtyMap = useMemo(() => {
+    const map = {};
+    for (const item of cart) map[item.productId] = item.quantity;
+    return map;
+  }, [cart]);
+
+  const newCollectionProducts = useMemo(() => {
+    const active = products.filter((p) => p.active !== false);
+    const indexed = active.map((p, idx) => ({ p, idx }));
+    indexed.sort((a, b) => {
+      const aInStock = (a.p.stock || 0) > 0 ? 1 : 0;
+      const bInStock = (b.p.stock || 0) > 0 ? 1 : 0;
+      if (bInStock !== aInStock) return bInStock - aInStock;
+      const aTime = a.p.createdAt ? new Date(a.p.createdAt).getTime() : 0;
+      const bTime = b.p.createdAt ? new Date(b.p.createdAt).getTime() : 0;
+      if (bTime !== aTime) return bTime - aTime;
+      const aNew = /new/i.test(a.p.badge || '') ? 1 : 0;
+      const bNew = /new/i.test(b.p.badge || '') ? 1 : 0;
+      if (bNew !== aNew) return bNew - aNew;
+      return a.idx - b.idx;
+    });
+    return indexed.slice(0, 8).map((x) => x.p);
+  }, [products]);
+
+  const scrollNewCollection = (direction) => {
+    if (!newCollectionRailRef.current) return;
+    const distance = Math.max(260, newCollectionRailRef.current.clientWidth * 0.72);
+    newCollectionRailRef.current.scrollBy({
+      left: direction * distance,
+      behavior: 'smooth',
+    });
+  };
+
+  const handleCategoryPick = (catId, catSlug = '', shouldScroll = false) => {
+    setSelectedCategory(catId);
+    onSelectCategorySlug?.(catSlug);
+    if (shouldScroll) {
+      const el = document.getElementById('catalog');
+      if (el) {
+        const y = el.getBoundingClientRect().top + window.scrollY - 140;
+        if (window.scrollY > y) {
+          window.scrollTo({ top: Math.max(0, y), behavior: 'smooth' });
+        }
+      }
+    }
+  };
 
   const filteredProducts = useMemo(() => {
     let list = [...products];
@@ -157,111 +212,316 @@ export default function Storefront({
 
   return (
     <div id="top">
-      {/* HERO SECTION */}
-      <section className="relative overflow-hidden border-b border-[#EAE2D6] bg-[#1E3A5F]">
+      {/* ENGAGING COMPACT NEW YEAR HERO SECTION */}
+      <section className="relative overflow-hidden border-b border-[#EAE2D6] bg-[#142740]">
         <div className="absolute inset-0">
           <img
             src={settings.heroImageUrl || '/images/hero-banner.jpg'}
             alt={settings.shopName || 'Satish Pustak Bhandar Stationery & Gift Emporium'}
-            className="h-full w-full object-cover object-center opacity-90"
+            className="h-full w-full object-cover object-center opacity-85"
           />
-          <div className="absolute inset-0 bg-gradient-to-r from-[#142740]/95 via-[#142740]/80 to-[#142740]/30" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#0F2038]/96 via-[#163052]/88 to-[#1E3A5F]/60" />
+          {/* Subtle warm New Year festive glow accents */}
+          <div className="pointer-events-none absolute -right-16 -top-20 h-64 w-64 rounded-full bg-[#D96B27]/25 blur-3xl" />
+          <div className="pointer-events-none absolute bottom-0 left-1/3 h-40 w-72 rounded-full bg-[#FDE6C4]/15 blur-3xl" />
         </div>
 
-        <div className="relative mx-auto max-w-7xl px-4 py-12 sm:px-6 sm:py-20 lg:px-8 lg:py-24">
-          <div className="max-w-xl">
-            <div className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3.5 py-1 text-[11px] sm:text-xs font-semibold tracking-wide text-[#FDE6C4] backdrop-blur-xs">
-              <Sparkles className="h-3.5 w-3.5 shrink-0" />
-              Trusted Neighbourhood Stationery &amp; Gift Boutique
-            </div>
-
-            <h1 className="mt-4 sm:mt-5 font-display text-3xl font-bold leading-tight text-white sm:text-5xl">
-              {settings.heroTitle || settings.shopName || 'Satish Pustak Bhandar'}
-            </h1>
-
-            <p className="mt-3 sm:mt-4 text-sm leading-relaxed text-[#E7EEF7] sm:text-lg">
-              {settings.heroSubtitle ||
-                'From crisp exam registers, fountain pens, and artist watercolor kits to ribbon-tied festive gift hampers — shop everything online or order directly on WhatsApp.'}
-            </p>
-
-            <div className="mt-6 sm:mt-8 flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3">
-              <a
-                href="#catalog"
-                className="inline-flex items-center justify-center gap-2 rounded-full bg-[#D96B27] px-6 py-3.5 text-sm font-semibold text-white shadow-md transition hover:bg-[#C15B1D]"
-              >
-                Explore Collection
-                <ArrowRight className="h-4 w-4" />
-              </a>
-
-              <a
-                href={generalWaUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center justify-center gap-2 rounded-full bg-[#25D366] px-6 py-3.5 text-sm font-semibold text-white shadow-md transition hover:bg-[#1EB958]"
-              >
-                <MessageCircle className="h-4 w-4" />
-                Order on WhatsApp
-              </a>
-            </div>
-
-            <div className="mt-8 sm:mt-10 grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 border-t border-white/15 pt-5 sm:pt-6 text-white/90">
-              <div className="flex items-center gap-2">
-                <Truck className="h-4 w-4 shrink-0 text-[#F4A261]" />
-                <span className="text-xs font-medium">
-                  Free Delivery above {formatINR(settings.freeDeliveryAbove ?? 499)}
+        <div className="relative mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-9 lg:px-8 lg:py-11">
+          <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between lg:gap-8">
+            <div className="max-w-2xl">
+              <div className="inline-flex max-w-full items-center gap-1.5 sm:gap-2 rounded-full border border-[#FDE6C4]/35 bg-white/10 px-3 py-1 text-[11px] sm:text-xs font-semibold tracking-wide text-[#FDE6C4] backdrop-blur-xs">
+                <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#F4A261]" />
+                <span className="truncate">
+                  New Year Collection • {settings.shopName || 'Satish Pustak Bhandar'}
                 </span>
               </div>
-              <div className="flex items-center gap-2">
-                <Gift className="h-4 w-4 shrink-0 text-[#F4A261]" />
-                <span className="text-xs font-medium">Custom Gift Wrapping</span>
+
+              <h1 className="mt-3 font-display text-2xl font-bold leading-tight text-white sm:text-4xl lg:text-[42px]">
+                {settings.heroTitle || 'New Year. New Goals. Everything You Need!'}
+              </h1>
+
+              <p className="mt-2.5 text-[13px] leading-relaxed text-[#E7EEF7]/95 sm:text-base">
+                {settings.heroSubtitle ||
+                  'From board exam preparation books and sports essentials to thoughtful gifts, discover everything you need for learning, playing and celebrating at Satish Pustak Bhandar.'}
+              </p>
+
+              <div className="mt-5 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-3">
+                <a
+                  href="#new-collection"
+                  className="col-span-2 sm:col-span-1 inline-flex items-center justify-center gap-2 rounded-full bg-[#D96B27] px-5 py-2.5 sm:px-6 sm:py-3 text-xs sm:text-sm font-bold text-white shadow-lg shadow-[#D96B27]/25 transition hover:-translate-y-0.5 hover:bg-[#C15B1D]"
+                >
+                  Shop New Collection
+                  <ArrowRight className="h-4 w-4" />
+                </a>
+
+                <a
+                  href="#catalog"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-full border border-white/25 bg-white/10 px-4 py-2.5 sm:px-5 sm:py-3 text-xs sm:text-sm font-semibold text-white backdrop-blur-xs transition hover:bg-white/20"
+                >
+                  Browse All
+                </a>
+
+                <a
+                  href={generalWaUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-full bg-[#25D366] px-4 py-2.5 sm:px-5 sm:py-3 text-xs sm:text-sm font-semibold text-white shadow-md transition hover:bg-[#1EB958]"
+                >
+                  <MessageCircle className="h-4 w-4 shrink-0" />
+                  <span>WhatsApp</span>
+                </a>
               </div>
-              <div className="flex items-center gap-2">
-                <MessageCircle className="h-4 w-4 shrink-0 text-[#25D366]" />
-                <span className="text-xs font-medium">Instant WhatsApp Help</span>
+            </div>
+
+            {/* Responsive Brand Highlights (Learning, Playing & Celebrating) */}
+            <div className="grid grid-cols-3 gap-2 sm:gap-3 lg:w-72 lg:shrink-0 lg:grid-cols-1">
+              <div className="flex flex-col items-center text-center sm:flex-row sm:items-center sm:text-left gap-1.5 sm:gap-2.5 rounded-2xl border border-white/15 bg-white/10 px-2.5 py-2.5 sm:px-3 text-white backdrop-blur-sm">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#D96B27]/25 text-[#FDE6C4]">
+                  <BookOpen className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-[11px] sm:text-xs font-bold leading-tight">
+                    Exam Books &amp; Notes
+                  </div>
+                  <div className="hidden sm:block text-[10px] text-white/75">
+                    Board guides, registers &amp; pens
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col items-center text-center sm:flex-row sm:items-center sm:text-left gap-1.5 sm:gap-2.5 rounded-2xl border border-white/15 bg-white/10 px-2.5 py-2.5 sm:px-3 text-white backdrop-blur-sm">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#F4A261]/25 text-[#FDE6C4]">
+                  <Sparkles className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-[11px] sm:text-xs font-bold leading-tight">
+                    Sports Essentials
+                  </div>
+                  <div className="hidden sm:block text-[10px] text-white/75">
+                    Everyday gear for active play
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col items-center text-center sm:flex-row sm:items-center sm:text-left gap-1.5 sm:gap-2.5 rounded-2xl border border-white/15 bg-white/10 px-2.5 py-2.5 sm:px-3 text-white backdrop-blur-sm">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-[#25D366]/25 text-[#A7F3D0]">
+                  <Gift className="h-4 w-4" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-[11px] sm:text-xs font-bold leading-tight">
+                    Thoughtful Gifts
+                  </div>
+                  <div className="hidden sm:block text-[10px] text-white/75">
+                    Custom wrapping &amp; hampers
+                  </div>
+                </div>
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* SHOP BY CATEGORY */}
-      <section className="mx-auto max-w-7xl px-4 pt-12 sm:px-6 lg:px-8">
-        <div className="flex items-end justify-between">
-          <div>
-            <p className="text-xs font-bold uppercase tracking-widest text-[#D96B27]">
-              Curated Aisles
-            </p>
-            <h2 className="mt-1 font-display text-2xl font-bold text-[#1E3A5F] sm:text-3xl">
-              Shop by Category
-            </h2>
-          </div>
-          {selectedCategory !== 'all' && (
-            <button
-              onClick={() => setSelectedCategory('all')}
-              className="text-xs font-semibold text-[#D96B27] hover:underline"
-            >
-              Show All Items
-            </button>
-          )}
-        </div>
+      {/* TOP NEW COLLECTION SHOWCASE */}
+      {!searchQuery.trim() && newCollectionProducts.length > 0 && (
+        <section id="new-collection" className="mx-auto max-w-7xl px-4 pt-7 pb-4 sm:px-6 sm:pt-9 lg:px-8">
+          <div className="flex items-end justify-between gap-3">
+            <div>
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-widest text-[#D96B27]">
+                <Flame className="h-3.5 w-3.5" />
+                Just Arrived for the New Year
+              </div>
+              <h2 className="mt-0.5 font-display text-xl font-bold text-[#1E3A5F] sm:text-2xl">
+                New Collection
+              </h2>
+            </div>
 
-        <div className="mt-5 flex gap-2.5 overflow-x-auto pb-2 no-scrollbar snap-x sm:grid sm:grid-cols-3 sm:gap-3 sm:overflow-visible sm:pb-0 lg:grid-cols-7">
+            <div className="flex items-center gap-2">
+              <div className="hidden sm:flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => scrollNewCollection(-1)}
+                  aria-label="Scroll New Collection left"
+                  className="flex h-8 w-8 items-center justify-center rounded-full border border-[#E2D9CB] bg-white text-[#1E3A5F] transition hover:border-[#1E3A5F] hover:bg-[#FAF7F2] cursor-pointer"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => scrollNewCollection(1)}
+                  aria-label="Scroll New Collection right"
+                  className="flex h-8 w-8 items-center justify-center rounded-full border border-[#E2D9CB] bg-white text-[#1E3A5F] transition hover:border-[#1E3A5F] hover:bg-[#FAF7F2] cursor-pointer"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+              <a
+                href="#catalog"
+                className="inline-flex items-center gap-1 text-xs font-bold text-[#D96B27] hover:underline"
+              >
+                View All
+                <ArrowRight className="h-3.5 w-3.5" />
+              </a>
+            </div>
+          </div>
+
+          <div
+            ref={newCollectionRailRef}
+            className="mt-4 flex gap-3 sm:gap-4 overflow-x-auto pb-2 no-scrollbar snap-x scroll-smooth"
+          >
+            {newCollectionProducts.map((product) => {
+              const discount =
+                product.mrp > product.price
+                  ? Math.round(((product.mrp - product.price) / product.mrp) * 100)
+                  : 0;
+              const outOfStock = product.stock <= 0;
+              const qtyInCart = cartQtyMap[product.id] || 0;
+
+              return (
+                <div
+                  key={`new-${product.id}`}
+                  className="group snap-start shrink-0 w-44 sm:w-52 lg:w-56 flex flex-col overflow-hidden rounded-2xl border border-[#EAE2D6] bg-white shadow-xs transition duration-200 hover:-translate-y-0.5 hover:shadow-md"
+                >
+                  <div
+                    onClick={() => onSelectProduct(product)}
+                    className="relative aspect-[4/3] cursor-pointer overflow-hidden bg-[#FAF7F2]"
+                  >
+                    <img
+                      src={product.image}
+                      alt={product.imageAlt || product.name}
+                      loading="lazy"
+                      className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+                    />
+                    <div className="absolute left-2 top-2 flex flex-col gap-1">
+                      <span className="w-fit rounded-full bg-[#D96B27] px-2 py-0.5 text-[10px] font-bold text-white shadow-xs">
+                        {product.badge || 'NEW'}
+                      </span>
+                      {discount > 0 && (
+                        <span className="w-fit rounded-full bg-[#1E3A5F] px-2 py-0.5 text-[10px] font-bold text-white shadow-xs">
+                          {discount}% OFF
+                        </span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleWishlist?.(product.id);
+                      }}
+                      className={`absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-full shadow-xs transition cursor-pointer ${
+                        wishlist.includes(product.id)
+                          ? 'bg-rose-500 text-white'
+                          : 'bg-white/90 text-[#6B7280] hover:text-rose-500'
+                      }`}
+                      title={wishlist.includes(product.id) ? 'Saved in Wishlist' : 'Save to Wishlist'}
+                    >
+                      <Heart
+                        className={`h-3.5 w-3.5 ${
+                          wishlist.includes(product.id) ? 'fill-current' : ''
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="flex flex-1 flex-col justify-between p-2.5 sm:p-3">
+                    <div>
+                      <div className="truncate text-[10px] font-semibold uppercase tracking-wider text-[#9A9185]">
+                        {categoryNameMap[product.categoryId] || 'Stationery'}
+                      </div>
+                      <h3 className="mt-0.5 line-clamp-2 text-xs sm:text-[13px] font-bold leading-snug text-[#1F242D] group-hover:text-[#1E3A5F]">
+                        <a
+                          href={`/product/${encodeURIComponent(getProductSlug(product))}`}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            onSelectProduct(product);
+                          }}
+                          className="hover:underline"
+                        >
+                          {product.name}
+                        </a>
+                      </h3>
+                      <div className="mt-1.5 flex items-baseline gap-1.5">
+                        <span className="text-sm font-bold text-[#1E3A5F]">
+                          {formatINR(product.price)}
+                        </span>
+                        {product.mrp > product.price && (
+                          <span className="text-[11px] text-[#9A9185] line-through">
+                            {formatINR(product.mrp)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="mt-2.5">
+                      {outOfStock ? (
+                        <button
+                          disabled
+                          className="w-full rounded-full bg-gray-200 py-1.5 text-[11px] font-semibold text-gray-500 cursor-not-allowed"
+                        >
+                          Sold Out
+                        </button>
+                      ) : qtyInCart > 0 ? (
+                        <div className="flex w-full items-center justify-between rounded-full bg-[#1E3A5F] px-2 py-1 text-white shadow-xs">
+                          <button
+                            type="button"
+                            onClick={() => onUpdateQty?.(product.id, qtyInCart - 1)}
+                            aria-label={`Decrease quantity of ${product.name}`}
+                            className="flex h-6 w-6 items-center justify-center rounded-full hover:bg-white/15 cursor-pointer"
+                          >
+                            <Minus className="h-3.5 w-3.5" />
+                          </button>
+                          <span className="text-xs font-bold">{qtyInCart}</span>
+                          <button
+                            type="button"
+                            disabled={qtyInCart >= (product.stock || 99)}
+                            onClick={() => onUpdateQty?.(product.id, qtyInCart + 1)}
+                            aria-label={`Increase quantity of ${product.name}`}
+                            className="flex h-6 w-6 items-center justify-center rounded-full hover:bg-white/15 disabled:opacity-40 cursor-pointer"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onAddToCart(product, 1)}
+                          className="flex w-full items-center justify-center gap-1 rounded-full border border-[#1E3A5F] bg-[#1E3A5F] py-1.5 text-[11px] font-bold text-white transition hover:bg-[#162C49] cursor-pointer"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          Add to Cart
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* STICKY QUICK-SWITCH CATEGORY PILL BAR */}
+      <div
+        style={{ top: 'var(--header-h, 88px)' }}
+        className="sticky z-30 border-y border-[#EAE2D6] bg-[#FAF7F2]/95 backdrop-blur-md"
+      >
+        <div className="mx-auto flex max-w-7xl items-center gap-2 overflow-x-auto px-4 py-2.5 sm:px-6 lg:px-8 no-scrollbar">
           <button
-            onClick={() => setSelectedCategory('all')}
-            className={`snap-start shrink-0 w-28 sm:w-auto flex flex-col items-center justify-center rounded-2xl border p-3 sm:p-4 text-center transition ${
+            type="button"
+            onClick={() => handleCategoryPick('all', '', true)}
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
               selectedCategory === 'all'
-                ? 'border-[#1E3A5F] bg-[#1E3A5F] text-white shadow-sm'
-                : 'border-[#EAE2D6] bg-white text-[#1E3A5F] hover:border-[#D96B27]/50 hover:bg-[#FFFDF9]'
+                ? 'border-[#1E3A5F] bg-[#1E3A5F] text-white shadow-xs'
+                : 'border-[#E2D9CB] bg-white text-[#1E3A5F] hover:border-[#D96B27]/60'
             }`}
           >
-            <Sparkles className="h-5 w-5" />
-            <span className="mt-1.5 text-xs font-semibold">All Items</span>
+            <Sparkles className="h-3.5 w-3.5" />
+            All Items
             <span
-              className={`mt-0.5 text-[10px] sm:text-[11px] ${
-                selectedCategory === 'all' ? 'text-white/75' : 'text-[#8A8175]'
+              className={`rounded-full px-1.5 py-0.2 text-[10px] ${
+                selectedCategory === 'all' ? 'bg-white/20 text-white' : 'bg-[#FAF7F2] text-[#8A8175]'
               }`}
             >
-              {products.length} products
+              {products.length}
             </span>
           </button>
 
@@ -276,34 +536,31 @@ export default function Storefront({
                 href={`/category/${encodeURIComponent(catSlug)}`}
                 onClick={(e) => {
                   e.preventDefault();
-                  setSelectedCategory(cat.id);
-                  onSelectCategorySlug?.(catSlug);
+                  handleCategoryPick(cat.id, catSlug, true);
                 }}
-                className={`snap-start shrink-0 w-32 sm:w-auto flex flex-col items-center justify-center rounded-2xl border p-3 sm:p-4 text-center transition ${
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
                   active
-                    ? 'border-[#1E3A5F] bg-[#1E3A5F] text-white shadow-sm'
-                    : 'border-[#EAE2D6] bg-white text-[#1E3A5F] hover:border-[#D96B27]/50 hover:bg-[#FFFDF9]'
+                    ? 'border-[#1E3A5F] bg-[#1E3A5F] text-white shadow-xs'
+                    : 'border-[#E2D9CB] bg-white text-[#1E3A5F] hover:border-[#D96B27]/60'
                 }`}
               >
-                <Icon className="h-5 w-5" />
-                <span className="mt-1.5 line-clamp-2 text-xs font-semibold leading-snug">
-                  {cat.name}
-                </span>
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <span>{cat.name}</span>
                 <span
-                  className={`mt-0.5 text-[10px] sm:text-[11px] ${
-                    active ? 'text-white/75' : 'text-[#8A8175]'
+                  className={`rounded-full px-1.5 py-0.2 text-[10px] ${
+                    active ? 'bg-white/20 text-white' : 'bg-[#FAF7F2] text-[#8A8175]'
                   }`}
                 >
-                  {count} items
+                  {count}
                 </span>
               </a>
             );
           })}
         </div>
-      </section>
+      </div>
 
       {/* CATALOG GRID */}
-      <section id="catalog" className="mx-auto max-w-7xl px-4 py-12 sm:px-6 lg:px-8">
+      <section id="catalog" className="mx-auto max-w-7xl px-4 py-8 sm:py-10 sm:px-6 lg:px-8">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="font-display text-2xl font-bold text-[#1E3A5F] sm:text-3xl">
@@ -471,15 +728,51 @@ export default function Storefront({
                     </div>
 
                     <div className="mt-3 sm:mt-4 flex items-center gap-1.5 sm:gap-2">
-                      <button
-                        disabled={outOfStock}
-                        onClick={() => onAddToCart(product, 1)}
-                        className="flex flex-1 items-center justify-center gap-1 sm:gap-1.5 rounded-full bg-[#1E3A5F] px-2.5 py-2 sm:px-3 sm:py-2.5 text-[11px] sm:text-xs font-semibold text-white transition hover:bg-[#162C49] disabled:cursor-not-allowed disabled:bg-gray-300"
-                      >
-                        <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
-                        <span className="truncate">{outOfStock ? 'Sold Out' : 'Add'}</span>
-                        <span className="hidden sm:inline">{outOfStock ? '' : 'to Cart'}</span>
-                      </button>
+                      {outOfStock ? (
+                        <button
+                          disabled
+                          className="flex flex-1 items-center justify-center gap-1 rounded-full bg-gray-200 px-2.5 py-2 sm:px-3 sm:py-2.5 text-[11px] sm:text-xs font-semibold text-gray-500 cursor-not-allowed"
+                        >
+                          Sold Out
+                        </button>
+                      ) : (cartQtyMap[product.id] || 0) > 0 ? (
+                        <div className="flex flex-1 items-center justify-between rounded-full bg-[#1E3A5F] px-2 py-1 sm:px-2.5 sm:py-1.5 text-white shadow-xs">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateQty?.(product.id, (cartQtyMap[product.id] || 1) - 1)
+                            }
+                            aria-label={`Decrease quantity of ${product.name}`}
+                            className="flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center rounded-full transition hover:bg-white/15 cursor-pointer"
+                          >
+                            <Minus className="h-3.5 w-3.5" />
+                          </button>
+                          <span className="text-xs sm:text-sm font-bold">
+                            {cartQtyMap[product.id]}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={(cartQtyMap[product.id] || 0) >= (product.stock || 99)}
+                            onClick={() =>
+                              onUpdateQty?.(product.id, (cartQtyMap[product.id] || 0) + 1)
+                            }
+                            aria-label={`Increase quantity of ${product.name}`}
+                            className="flex h-6 w-6 sm:h-7 sm:w-7 items-center justify-center rounded-full transition hover:bg-white/15 disabled:opacity-40 cursor-pointer"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onAddToCart(product, 1)}
+                          className="flex flex-1 items-center justify-center gap-1 sm:gap-1.5 rounded-full bg-[#1E3A5F] px-2.5 py-2 sm:px-3 sm:py-2.5 text-[11px] sm:text-xs font-semibold text-white transition hover:bg-[#162C49] cursor-pointer"
+                        >
+                          <ShoppingBag className="h-3.5 w-3.5 shrink-0" />
+                          <span className="truncate">Add</span>
+                          <span className="hidden sm:inline">to Cart</span>
+                        </button>
+                      )}
 
                       <a
                         href={buildWhatsAppProductUrl(
@@ -699,7 +992,7 @@ export default function Storefront({
 
       {/* FOOTER */}
       <footer className="border-t border-[#EAE2D6] bg-white pb-20 sm:pb-0">
-        <div className="mx-auto grid max-w-7xl grid-cols-1 gap-10 px-4 py-12 sm:px-6 md:grid-cols-3 lg:px-8">
+        <div className="mx-auto grid max-w-7xl grid-cols-1 gap-10 px-4 py-12 sm:px-6 md:grid-cols-2 lg:grid-cols-4 lg:px-8">
           <div>
             <div className="flex items-center gap-2.5">
               <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-xl border border-[#E2D9CB] bg-white p-0.5">
@@ -786,34 +1079,6 @@ export default function Storefront({
               <button onClick={onOpenTracker} className="hover:text-[#D96B27]">
                 Track Your Order
               </button>
-              <a
-                href={generalWaUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="hover:text-[#128C7E]"
-              >
-                WhatsApp Customer Care
-              </a>
-              {settings.instagramUrl && (
-                <a
-                  href={settings.instagramUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="hover:text-[#D96B27]"
-                >
-                  Instagram
-                </a>
-              )}
-              {settings.facebookUrl && (
-                <a
-                  href={settings.facebookUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="hover:text-[#D96B27]"
-                >
-                  Facebook
-                </a>
-              )}
               <button onClick={onOpenBooklist} className="hover:text-[#D96B27]">
                 Upload School Booklist
               </button>
@@ -838,6 +1103,52 @@ export default function Storefront({
                 className="hover:text-[#D96B27]"
               >
                 Visit &amp; Contact Us
+              </a>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <h3 className="font-display text-base font-bold text-[#1E3A5F]">Follow Us</h3>
+            <div className="flex flex-wrap items-center gap-3">
+              {settings.instagramUrl && (
+                <a
+                  href={settings.instagramUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Instagram"
+                  title="Instagram"
+                  className="flex h-10 w-10 items-center justify-center rounded-full border border-[#E2D9CB] bg-[#FAF7F2] text-[#1E3A5F] transition hover:border-[#E1306C] hover:bg-[#E1306C] hover:text-white"
+                >
+                  <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <rect width="20" height="20" x="2" y="2" rx="5" ry="5" />
+                    <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z" />
+                    <line x1="17.5" x2="17.51" y1="6.5" y2="6.5" />
+                  </svg>
+                </a>
+              )}
+              {settings.facebookUrl && (
+                <a
+                  href={settings.facebookUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Facebook"
+                  title="Facebook"
+                  className="flex h-10 w-10 items-center justify-center rounded-full border border-[#E2D9CB] bg-[#FAF7F2] text-[#1E3A5F] transition hover:border-[#1877F2] hover:bg-[#1877F2] hover:text-white"
+                >
+                  <svg viewBox="0 0 24 24" className="h-5 w-5" fill="currentColor">
+                    <path d="M14 13.5h2.5l1-4H14v-2c0-1.03 0-2 2-2h1.5V2.14c-.326-.043-1.557-.14-2.857-.14C11.928 2 10 3.657 10 6.7v2.8H7v4h3V22h4v-8.5z" />
+                  </svg>
+                </a>
+              )}
+              <a
+                href={generalWaUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="WhatsApp"
+                title="WhatsApp"
+                className="flex h-10 w-10 items-center justify-center rounded-full border border-[#E2D9CB] bg-[#FAF7F2] text-[#128C7E] transition hover:border-[#25D366] hover:bg-[#25D366] hover:text-white"
+              >
+                <MessageCircle className="h-5 w-5" />
               </a>
             </div>
           </div>

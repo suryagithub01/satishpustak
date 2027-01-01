@@ -2107,6 +2107,7 @@ app.post('/api/admin/products', requireAdmin, async (req, res) => {
           .map((h) => h.trim())
           .filter(Boolean),
     active: active !== false,
+    createdAt: new Date().toISOString(),
   };
 
   db.products.unshift(product);
@@ -2335,6 +2336,7 @@ app.post('/api/admin/products/bulk', requireAdmin, async (req, res) => {
       reviews: [],
       highlights,
       active: parseBoolFlag(raw?.active, true),
+      createdAt: new Date().toISOString(),
     };
     newProducts.push(product);
     existingBySku.set(skuKey, -1); // prevent duplicate SKU within same batch from double-creating if upsert

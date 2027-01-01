@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X, ShoppingBag, MessageCircle, Check, Minus, Plus, PackageCheck, Star } from 'lucide-react';
+import { X, ShoppingBag, MessageCircle, Check, Minus, Plus, PackageCheck, Star, Zap } from 'lucide-react';
 import { apiFetch, formatINR, buildWhatsAppProductUrl } from '../utils/api';
 
 export default function ProductModal({
@@ -10,6 +10,7 @@ export default function ProductModal({
   onOpenAuth,
   onClose,
   onAddToCart,
+  onBuyNow,
   onProductUpdated,
 }) {
   const [qty, setQty] = useState(1);
@@ -318,12 +319,24 @@ export default function ProductModal({
               <button
                 onClick={handleAdd}
                 disabled={product.stock <= 0}
-                className="flex flex-1 items-center justify-center gap-2 rounded-full bg-[#1E3A5F] px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#162C49] disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex flex-1 items-center justify-center gap-2 rounded-full bg-[#1E3A5F] px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-[#162C49] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
               >
                 <ShoppingBag className="h-4 w-4" />
-                Add to Cart • {formatINR(product.price * qty)}
+                Add • {formatINR(product.price * qty)}
               </button>
             </div>
+
+            {onBuyNow && (
+              <button
+                type="button"
+                onClick={() => onBuyNow(product, qty)}
+                disabled={product.stock <= 0}
+                className="flex w-full items-center justify-center gap-2 rounded-full bg-[#D96B27] px-5 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-[#C15B1D] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+              >
+                <Zap className="h-4 w-4" />
+                Buy Now • {formatINR(product.price * qty)}
+              </button>
+            )}
 
             <a
               href={waUrl}
