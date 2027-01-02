@@ -10,6 +10,7 @@ import * as webpushModule from 'web-push';
 const webpush = webpushModule.default || webpushModule;
 import { loadDB, saveDB, savePublicFile, hashPassword, verifyPassword, createSeedData } from './db.js';
 import { sendOrderConfirmationEmail, sendPromoEmail, sendActivityEmail } from './mailer.js';
+import { createRateLimiter } from './rateLimit.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -65,37 +66,7 @@ app.use((_req, res, next) => {
   next();
 });
 
-// Sliding-window in-memory rate limiter (per IP + optional key)
-const rateLimitBuckets = new Map();
-function createRateLimiter({ windowMs, max, keyPrefix, keyFn }) {
-  return (req, res, next) => {
-    const now = Date.now();
-    const ip = String(req.ip || req.socket?.remoteAddress || 'unknown');
-    const extra = keyFn ? String(keyFn(req) || '') : '';
-    const key = `${keyPrefix}:${ip}${extra ? `:${extra}` : ''}`;
-
-    // Periodic cleanup when map grows large
-    if (rateLimitBuckets.size > 5000) {
-      for (const [k, stamps] of rateLimitBuckets.entries()) {
-        const fresh = stamps.filter((t) => now - t < windowMs);
-        if (fresh.length === 0) rateLimitBuckets.delete(k);
-        else rateLimitBuckets.set(k, fresh);
-      }
-    }
-
-    const recent = (rateLimitBuckets.get(key) || []).filter((t) => now - t < windowMs);
-    if (recent.length >= max) {
-      const retrySec = Math.max(1, Math.ceil((windowMs - (now - recent[0])) / 1000));
-      res.setHeader('Retry-After', String(retrySec));
-      return res.status(429).json({
-        error: `Too many requests. Please wait ${retrySec}s and try again.`,
-      });
-    }
-    recent.push(now);
-    rateLimitBuckets.set(key, recent);
-    next();
-  };
-}
+// Rate limiters (PostgreSQL-backed across serverless instances, with in-memory fallback)
 
 const loginRateLimit = createRateLimiter({
   windowMs: 15 * 60 * 1000,
@@ -1478,7 +1449,10 @@ app.get('/api/admin/live-ping', requireAdmin, (req, res) => {
   const db = req.db;
   const orders = db.orders || [];
   const quotes = db.booklistQuotes || [];
+  const products = db.products || [];
   const latest = orders[0] || null;
+  const latestQuote = quotes[0] || null;
+  const lowStockCount = products.filter((p) => p.active !== false && Number(p.stock || 0) <= 5).length;
   res.setHeader('Cache-Control', 'no-store');
   res.json({
     orderCount: orders.length,
@@ -1494,7 +1468,16 @@ app.get('/api/admin/live-ping', requireAdmin, (req, res) => {
         }
       : null,
     quoteCount: quotes.length,
-    latestQuoteId: quotes[0]?.id || null,
+    latestQuoteId: latestQuote?.id || null,
+    latestQuote: latestQuote
+      ? {
+          id: latestQuote.id,
+          customerName: latestQuote.customerName || 'Parent/Student',
+          schoolName: latestQuote.schoolName || '',
+          createdAt: latestQuote.createdAt,
+        }
+      : null,
+    lowStockCount,
   });
 });
 
@@ -3765,7 +3748,11 @@ if (fs.existsSync(DIST_DIR)) {
 }
 
 app.use((err, _req, res, _next) => {
-  res.status(400).json({ error: err.message || 'Server error' });
+  const status = Number(err?.status || err?.statusCode) || 400;
+  if (status >= 500) {
+    console.error('[server error]', err);
+  }
+  res.status(status).json({ error: err?.message || 'Server error' });
 });
 
 if (!process.env.VERCEL) {

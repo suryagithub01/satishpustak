@@ -531,6 +531,19 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
     };
   }, []);
 
+  // Sync admin session token with native Android SPB Manager background service (if running in APK)
+  useEffect(() => {
+    try {
+      if (token) {
+        window.SPBAndroid?.setAdminToken?.(token);
+      } else {
+        window.SPBAndroid?.clearAdminToken?.();
+      }
+    } catch {
+      // ignore bridge errors outside Android WebView
+    }
+  }, [token]);
+
   // Silently refresh 30-day sliding admin session & handle ?action=quick-add Home Screen shortcut
   useEffect(() => {
     if (!token) return;
@@ -1259,6 +1272,18 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
               {testingLockPush
                 ? 'Sending in 5s — lock your phone now...'
                 : 'Test Lock-Screen Push (5s delay)'}
+            </button>
+          )}
+          {typeof window !== 'undefined' && window.SPBAndroid?.isNativeApp?.() && (
+            <button
+              type="button"
+              onClick={() => {
+                window.SPBAndroid?.testLockScreenAlert?.();
+                showToast('Android lock-screen alert scheduled in 5s — lock your phone now!');
+              }}
+              className="mt-1.5 w-full rounded-xl border border-emerald-600/30 bg-emerald-50 px-3 py-1.5 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 cursor-pointer"
+            >
+              Test Android Lock-Screen Alert (5s)
             </button>
           )}
 

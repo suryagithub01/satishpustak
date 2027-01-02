@@ -38,7 +38,9 @@ const DEFAULT_SECRET = resolveAuthSecret();
 let pgPool = null;
 let pgInitPromise = null;
 
-function getPgPool() {
+const DB_VERSION = Symbol('spb_db_version');
+
+export function getPgPool() {
   const connStr = (process.env.DATABASE_URL || process.env.POSTGRES_URL || '').trim();
   if (!connStr) return null;
   if (!pgPool) {
@@ -52,15 +54,27 @@ function getPgPool() {
   return pgPool;
 }
 
-async function ensurePgSchema(pool) {
+export async function ensurePgSchema(pool) {
   if (!pgInitPromise) {
-    pgInitPromise = pool.query(`
-      CREATE TABLE IF NOT EXISTS spb_store (
-        id TEXT PRIMARY KEY,
-        data JSONB NOT NULL,
-        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-      );
-    `);
+    pgInitPromise = pool
+      .query(`
+        CREATE TABLE IF NOT EXISTS spb_store (
+          id TEXT PRIMARY KEY,
+          data JSONB NOT NULL,
+          version BIGINT NOT NULL DEFAULT 1,
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        );
+        ALTER TABLE spb_store ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 1;
+        CREATE TABLE IF NOT EXISTS spb_rate_limits (
+          key TEXT PRIMARY KEY,
+          window_start BIGINT NOT NULL,
+          count INT NOT NULL DEFAULT 1
+        );
+      `)
+      .catch((err) => {
+        pgInitPromise = null;
+        throw err;
+      });
   }
   return pgInitPromise;
 }
@@ -405,9 +419,11 @@ export async function loadDB() {
   const pool = getPgPool();
   if (pool) {
     await ensurePgSchema(pool);
-    const result = await pool.query('SELECT data FROM spb_store WHERE id = $1 LIMIT 1', ['main']);
+    const result = await pool.query('SELECT data, version FROM spb_store WHERE id = $1 LIMIT 1', ['main']);
     if (result.rows.length > 0 && result.rows[0].data) {
-      return normalizeDB(result.rows[0].data);
+      const normalized = normalizeDB(result.rows[0].data);
+      normalized[DB_VERSION] = Number(result.rows[0].version || 1);
+      return normalized;
     }
     const seed = createSeedData();
     await saveDB(seed);
@@ -432,16 +448,40 @@ export async function loadDB() {
 }
 
 export async function saveDB(data) {
+  const expectedVersion = data?.[DB_VERSION];
   const normalized = normalizeDB(data);
   const pool = getPgPool();
   if (pool) {
     await ensurePgSchema(pool);
-    await pool.query(
-      `INSERT INTO spb_store (id, data, updated_at)
-       VALUES ($1, $2::jsonb, NOW())
-       ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()`,
-      ['main', JSON.stringify(normalized)]
+    const payload = JSON.stringify(normalized);
+    if (Number.isFinite(expectedVersion) && expectedVersion > 0) {
+      const updated = await pool.query(
+        `UPDATE spb_store
+         SET data = $2::jsonb, version = version + 1, updated_at = NOW()
+         WHERE id = $1 AND version = $3
+         RETURNING version`,
+        ['main', payload, expectedVersion]
+      );
+      if (updated.rowCount === 0) {
+        const conflictErr = new Error('Concurrent store update detected. Please retry your request.');
+        conflictErr.code = 'DB_CONFLICT';
+        conflictErr.status = 409;
+        throw conflictErr;
+      }
+      normalized[DB_VERSION] = Number(updated.rows[0].version);
+      return;
+    }
+    const inserted = await pool.query(
+      `INSERT INTO spb_store (id, data, version, updated_at)
+       VALUES ($1, $2::jsonb, 1, NOW())
+       ON CONFLICT (id) DO UPDATE
+       SET data = EXCLUDED.data, version = spb_store.version + 1, updated_at = NOW()
+       RETURNING version`,
+      ['main', payload]
     );
+    if (inserted.rows[0]?.version) {
+      normalized[DB_VERSION] = Number(inserted.rows[0].version);
+    }
     return;
   }
 
@@ -449,6 +489,26 @@ export async function saveDB(data) {
   const tmpFile = `${DB_FILE}.tmp`;
   fs.writeFileSync(tmpFile, JSON.stringify(normalized, null, 2), 'utf8');
   fs.renameSync(tmpFile, DB_FILE);
+}
+
+/**
+ * Execute a DB read-modify-write with automatic retry on optimistic lock conflicts.
+ */
+export async function mutateDB(mutatorFn, maxRetries = 3) {
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const db = await loadDB();
+    const result = await mutatorFn(db);
+    try {
+      await saveDB(db);
+      return { db, result };
+    } catch (err) {
+      if (err?.code === 'DB_CONFLICT' && attempt < maxRetries) {
+        await new Promise((r) => setTimeout(r, 25 * (attempt + 1)));
+        continue;
+      }
+      throw err;
+    }
+  }
 }
 
 export async function savePublicFile(folder, filename, buffer, contentType = 'application/octet-stream') {

@@ -3,3 +3,6 @@ dist
 server/data
 server/uploads
 *.zip
+
+android-admin
+.github
