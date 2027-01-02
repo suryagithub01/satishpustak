@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { X, Printer, PackageCheck, FileText, Scissors } from 'lucide-react';
+import { X, Printer, PackageCheck, FileText, Scissors, Share2 } from 'lucide-react';
 import { formatINR } from '../utils/api';
 
 export default function InvoiceModal({ order, settings, initialMode = 'invoice', onClose }) {
@@ -24,43 +24,37 @@ export default function InvoiceModal({ order, settings, initialMode = 'invoice',
   const isPickup =
     order.deliveryType === 'pickup' || /store pickup/i.test(String(order.address || ''));
 
-  const handlePrint = () => {
+  const buildPrintHtml = () => {
     const content = printRef.current?.innerHTML || '';
-    const win = window.open('', '_blank', 'width=820,height=900');
-    if (!win) {
-      window.print();
-      return;
-    }
-    win.document.write(`
-      <!doctype html>
+    return `<!doctype html>
       <html>
         <head>
-          <title></title>
+          <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+          <title>${mode === 'label' ? `Parcel Slip ${order.orderNumber}` : `Invoice ${order.orderNumber}`}</title>
           <style>
-            @page { margin: 0; size: auto; }
+            @page { margin: 8mm; size: auto; }
             * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-            body { margin: 0; padding: 12mm; color: #1f242d; background: #fff; }
+            body { margin: 0; padding: 10mm; color: #1f242d; background: #fff; }
             .no-print { display: none !important; }
-            .header { display: flex; justify-content: space-between; border-bottom: 2px solid #1e3a5f; padding-bottom: 14px; margin-bottom: 18px; }
-            .shop-name { font-size: 22px; font-weight: 700; color: #1e3a5f; margin: 0; }
+            .header { display: flex; justify-content: space-between; gap: 12px; border-bottom: 2px solid #1e3a5f; padding-bottom: 14px; margin-bottom: 18px; }
+            .shop-name { font-size: 20px; font-weight: 700; color: #1e3a5f; margin: 0; }
             .muted { color: #555; font-size: 12px; margin: 3px 0; }
             .meta { text-align: right; font-size: 12px; }
-            table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 13px; }
-            th { background: #f4efe6; color: #1e3a5f; text-align: left; padding: 8px 10px; border-bottom: 1px solid #d4c8b8; }
-            td { padding: 8px 10px; border-bottom: 1px solid #eee; }
+            table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 12px; }
+            th { background: #f4efe6; color: #1e3a5f; text-align: left; padding: 8px; border-bottom: 1px solid #d4c8b8; }
+            td { padding: 8px; border-bottom: 1px solid #eee; }
             .num { text-align: right; }
-            .totals { width: 260px; margin-left: auto; margin-top: 16px; font-size: 13px; }
+            .totals { width: 240px; margin-left: auto; margin-top: 16px; font-size: 13px; }
             .totals div { display: flex; justify-content: space-between; padding: 4px 0; }
             .grand { border-top: 2px solid #1e3a5f; margin-top: 6px; padding-top: 8px !important; font-weight: 700; font-size: 15px; color: #1e3a5f; }
-            .footer { margin-top: 28px; border-top: 1px dashed #ccc; padding-top: 12px; text-align: center; font-size: 11px; color: #666; }
-            /* Clean Parcel Shipping Label Print Styles */
-            .parcel-box { max-width: 520px; margin: 0 auto; border: 2px solid #1f242d; padding: 18px; border-radius: 10px; }
+            .footer { margin-top: 24px; border-top: 1px dashed #ccc; padding-top: 12px; text-align: center; font-size: 11px; color: #666; }
+            .parcel-box { max-width: 520px; margin: 0 auto; border: 2px solid #1f242d; padding: 16px; border-radius: 10px; }
             .parcel-top { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid #111; padding-bottom: 12px; margin-bottom: 14px; }
-            .parcel-order { font-size: 22px; font-weight: 800; letter-spacing: 1px; color: #111; }
-            .cod-box { background: #111; color: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; padding: 10px 14px; border-radius: 8px; text-align: center; font-weight: 800; font-size: 15px; margin-bottom: 14px; letter-spacing: 0.5px; }
+            .parcel-order { font-size: 20px; font-weight: 800; letter-spacing: 1px; color: #111; }
+            .cod-box { background: #111; color: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; padding: 10px 14px; border-radius: 8px; text-align: center; font-weight: 800; font-size: 14px; margin-bottom: 14px; }
             .ship-block { border: 1.5px solid #111; border-radius: 8px; padding: 12px; margin-bottom: 12px; }
             .ship-label { font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 1.2px; color: #555; margin-bottom: 4px; }
-            .ship-name { font-size: 18px; font-weight: 800; color: #111; }
+            .ship-name { font-size: 17px; font-weight: 800; color: #111; }
             .ship-addr { font-size: 13px; line-height: 1.5; margin-top: 4px; }
             .ship-phone { font-size: 14px; font-weight: 700; margin-top: 6px; }
             .note-box { background: #fff7ed; -webkit-print-color-adjust: exact; print-color-adjust: exact; border: 1.5px solid #d96b27; padding: 8px 12px; border-radius: 6px; font-size: 12px; font-weight: 700; color: #9a3412; margin-bottom: 12px; }
@@ -70,63 +64,146 @@ export default function InvoiceModal({ order, settings, initialMode = 'invoice',
           </style>
         </head>
         <body>${content}</body>
-      </html>
-    `);
-    win.document.close();
-    win.focus();
-    setTimeout(() => win.print(), 250);
+      </html>`;
+  };
+
+  const handlePrint = () => {
+    const html = buildPrintHtml();
+    const jobName = `${mode === 'label' ? 'Parcel' : 'Invoice'}-${order.orderNumber}`;
+
+    // 1. Inside native SPB Manager Android APK: use native Android PrintManager
+    if (typeof window !== 'undefined' && window.SpbNativeBridge?.printHtml) {
+      try {
+        window.SpbNativeBridge.printHtml(html, jobName);
+        return;
+      } catch {
+        // fallback below
+      }
+    }
+
+    // 2. Hidden iframe print works cleanly on mobile browsers & PWAs where window.open is blocked
+    try {
+      const iframe = document.createElement('iframe');
+      iframe.style.position = 'fixed';
+      iframe.style.right = '0';
+      iframe.style.bottom = '0';
+      iframe.style.width = '0';
+      iframe.style.height = '0';
+      iframe.style.border = '0';
+      document.body.appendChild(iframe);
+      const doc = iframe.contentWindow?.document;
+      if (doc) {
+        doc.open();
+        doc.write(html);
+        doc.close();
+        setTimeout(() => {
+          iframe.contentWindow?.focus();
+          iframe.contentWindow?.print();
+          setTimeout(() => iframe.remove(), 1500);
+        }, 300);
+        return;
+      }
+    } catch {
+      // fallback below
+    }
+
+    const win = window.open('', '_blank', 'width=820,height=900');
+    if (win) {
+      win.document.write(html);
+      win.document.close();
+      win.focus();
+      setTimeout(() => win.print(), 250);
+    } else {
+      window.print();
+    }
+  };
+
+  const handleShareSlip = async () => {
+    const itemsText = (order.items || [])
+      .map((it, idx) => `${idx + 1}. ${it.name} x ${it.quantity} = ${formatINR(it.price * it.quantity)}`)
+      .join('\n');
+    const summary = [
+      `${settings?.shopName || 'Satish Pustak Bhandar'} — ${mode === 'label' ? 'PARCEL SLIP' : 'TAX INVOICE'}`,
+      `Order: ${order.orderNumber} (${formattedDate})`,
+      `Customer: ${order.customerName} (${order.phone})`,
+      `${isPickup ? 'Store Pickup' : `Address: ${order.address}${order.city ? `, ${order.city}` : ''}${order.pincode ? ` - ${order.pincode}` : ''}`}`,
+      `Payment: ${order.paymentMethod} • Total: ${formatINR(order.total)}`,
+      '',
+      'Items:',
+      itemsText,
+    ].join('\n');
+
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: `Order ${order.orderNumber}`, text: summary });
+        return;
+      } catch {
+        // user cancelled
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(summary);
+    } catch {
+      // ignore
+    }
   };
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-xs sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
-        className="relative max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-5 sm:p-6 shadow-2xl"
+        className="relative flex h-[95dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:h-auto sm:max-h-[92vh] sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top Controls */}
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-[#EFE8DC] pb-3">
-          <div className="inline-flex rounded-full border border-[#E2D9CB] bg-[#FAF7F2] p-1">
+        {/* Sticky Top Controls (Mobile-Friendly) */}
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#EFE8DC] bg-white px-3.5 py-3 sm:px-6">
+          <div className="inline-flex flex-1 sm:flex-none rounded-full border border-[#E2D9CB] bg-[#FAF7F2] p-1">
             <button
+              type="button"
               onClick={() => setMode('invoice')}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition ${
+              className={`flex flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] sm:text-xs font-bold transition cursor-pointer ${
                 mode === 'invoice' ? 'bg-[#1E3A5F] text-white shadow-xs' : 'text-[#4B5563]'
               }`}
             >
-              <FileText className="h-3.5 w-3.5" />
-              Tax Invoice / Bill
+              <FileText className="h-3.5 w-3.5 shrink-0" />
+              <span>Invoice</span>
             </button>
             <button
+              type="button"
               onClick={() => setMode('label')}
-              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition ${
+              className={`flex flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-[11px] sm:text-xs font-bold transition cursor-pointer ${
                 mode === 'label' ? 'bg-[#D96B27] text-white shadow-xs' : 'text-[#4B5563]'
               }`}
             >
-              <PackageCheck className="h-3.5 w-3.5" />
-              Parcel Slip (Paste on Box)
+              <PackageCheck className="h-3.5 w-3.5 shrink-0" />
+              <span>Parcel Slip</span>
             </button>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5">
             <button
+              type="button"
               onClick={handlePrint}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[#1E3A5F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#162C49]"
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-[#1E3A5F] px-4 py-2 text-xs font-semibold text-white hover:bg-[#162C49] cursor-pointer"
             >
               <Printer className="h-4 w-4" />
               {mode === 'label' ? 'Print Parcel Slip' : 'Print / Save PDF'}
             </button>
             <button
+              type="button"
               onClick={onClose}
-              className="rounded-full p-2 text-[#6B7280] hover:bg-[#FAF7F2]"
+              aria-label="Close invoice modal"
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-[#FAF7F2] text-[#4B5563] hover:bg-[#EFE8DC] cursor-pointer"
             >
               <X className="h-5 w-5" />
             </button>
           </div>
         </div>
 
-        {/* Printable Content */}
+        {/* Scrollable Printable Content */}
+        <div className="flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-5">
         <div ref={printRef}>
           {mode === 'label' ? (
             /* PARCEL / SHIPPING SLIP TO PASTE OVER ITEMS */
@@ -226,8 +303,8 @@ export default function InvoiceModal({ order, settings, initialMode = 'invoice',
             </div>
           ) : (
             /* FULL TAX INVOICE / BILL */
-            <div className="rounded-xl border border-[#EAE2D6] p-5 text-sm">
-              <div className="header flex flex-wrap items-start justify-between gap-4 border-b-2 border-[#1E3A5F] pb-4">
+            <div className="rounded-xl border border-[#EAE2D6] p-3.5 sm:p-5 text-sm">
+              <div className="header flex flex-wrap items-start justify-between gap-3 border-b-2 border-[#1E3A5F] pb-3 sm:pb-4">
                 <div className="flex items-start gap-3">
                   <img
                     src={settings?.logoUrl || '/images/logo.jpg'}
@@ -277,7 +354,8 @@ export default function InvoiceModal({ order, settings, initialMode = 'invoice',
                 )}
               </div>
 
-              <table className="w-full border-collapse text-left text-xs sm:text-sm">
+              <div className="overflow-x-auto -mx-1 px-1">
+              <table className="w-full min-w-[340px] border-collapse text-left text-xs sm:text-sm">
                 <thead>
                   <tr className="bg-[#FAF7F2] text-[#1E3A5F] border-b border-[#E2D9CB]">
                     <th className="px-3 py-2">#</th>
@@ -301,6 +379,7 @@ export default function InvoiceModal({ order, settings, initialMode = 'invoice',
                   ))}
                 </tbody>
               </table>
+              </div>
 
               <div className="totals ml-auto mt-4 w-full max-w-xs space-y-1 text-xs sm:text-sm">
                 <div className="flex justify-between">
@@ -335,6 +414,27 @@ export default function InvoiceModal({ order, settings, initialMode = 'invoice',
               </div>
             </div>
           )}
+        </div>
+        </div>
+
+        {/* Sticky Mobile Bottom Action Bar (Print + Share) */}
+        <div className="flex shrink-0 items-center gap-2 border-t border-[#EFE8DC] bg-[#FAF7F2] px-3.5 py-3 sm:hidden">
+          <button
+            type="button"
+            onClick={handleShareSlip}
+            className="inline-flex items-center justify-center gap-1.5 rounded-full border border-[#E2D9CB] bg-white px-4 py-2.5 text-xs font-bold text-[#1E3A5F] hover:bg-[#EFE8DC] cursor-pointer"
+          >
+            <Share2 className="h-4 w-4" />
+            Share
+          </button>
+          <button
+            type="button"
+            onClick={handlePrint}
+            className="flex flex-1 items-center justify-center gap-1.5 rounded-full bg-[#1E3A5F] px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-[#162C49] cursor-pointer"
+          >
+            <Printer className="h-4 w-4" />
+            {mode === 'label' ? 'Print Parcel Slip' : 'Print / Save PDF'}
+          </button>
         </div>
       </div>
     </div>

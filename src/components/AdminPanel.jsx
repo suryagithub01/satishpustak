@@ -1376,15 +1376,23 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
   return (
     <div className="min-h-screen bg-[#F5F2EC] flex flex-col lg:flex-row">
       {/* Mobile Top Bar */}
-      <div className="sticky top-0 z-30 flex items-center justify-between bg-[#1E3A5F] px-4 py-3 text-white shadow-sm lg:hidden">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <div className="sticky top-0 z-30 flex items-center justify-between bg-[#1E3A5F] px-3.5 py-3 text-white shadow-sm lg:hidden">
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen(true)}
+            aria-label="Open all admin tabs and settings"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10 text-white hover:bg-white/20 cursor-pointer"
+          >
+            <Menu className="h-5 w-5" />
+          </button>
           <img
             src={settings?.logoUrl || '/images/logo.jpg'}
             alt="Logo"
             className="h-8 w-8 rounded-lg bg-white object-contain p-0.5 shrink-0"
           />
           <div className="truncate">
-            <div className="truncate font-display text-base font-bold">
+            <div className="truncate font-display text-sm sm:text-base font-bold leading-tight">
               {settings?.shopName || 'Satish Pustak Bhandar'}
             </div>
             <div className="text-[10px] uppercase tracking-wider text-white/65">
@@ -1405,27 +1413,45 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
         </div>
       </div>
 
-      {/* Sidebar (Desktop always visible; Mobile slide-down drawer hidden in installed app) */}
+      {/* Mobile Slide-Over Backdrop */}
+      {mobileNavOpen && (
+        <div
+          onClick={() => setMobileNavOpen(false)}
+          className="fixed inset-0 z-40 bg-black/55 backdrop-blur-xs lg:hidden"
+        />
+      )}
+
+      {/* Sidebar (Desktop always visible; Mobile smooth slide-over side drawer with ALL Dashboard & Settings tabs) */}
       <aside
         className={`${
-          !isAdminStandalone && mobileNavOpen ? 'flex' : 'hidden'
-        } lg:flex w-full lg:w-64 shrink-0 bg-[#1E3A5F] text-white flex-col justify-between lg:sticky lg:top-0 lg:h-screen`}
+          mobileNavOpen ? 'translate-x-0' : '-translate-x-full'
+        } fixed inset-y-0 left-0 z-50 flex w-72 max-w-[82vw] flex-col justify-between bg-[#1E3A5F] text-white shadow-2xl transition-transform duration-200 ease-out lg:static lg:z-auto lg:w-64 lg:translate-x-0 lg:shadow-none shrink-0 lg:sticky lg:top-0 lg:h-screen`}
       >
-        <div>
-          <div className="hidden lg:flex items-center gap-3 border-b border-white/10 px-5 py-5">
-            <img
-              src={settings?.logoUrl || '/images/logo.jpg'}
-              alt="Shop Logo"
-              className="h-10 w-10 rounded-xl bg-white object-contain p-1 shrink-0"
-            />
-            <div className="min-w-0">
-              <div className="truncate font-display text-base font-bold leading-snug">
-                {settings?.shopName || 'Satish Pustak Bhandar'}
-              </div>
-              <div className="text-[11px] uppercase tracking-wider text-white/65">
-                Admin Control Center
+        <div className="flex-1 overflow-y-auto">
+          <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-4 lg:px-5 lg:py-5">
+            <div className="flex items-center gap-3 min-w-0">
+              <img
+                src={settings?.logoUrl || '/images/logo.jpg'}
+                alt="Shop Logo"
+                className="h-9 w-9 lg:h-10 lg:w-10 rounded-xl bg-white object-contain p-1 shrink-0"
+              />
+              <div className="min-w-0">
+                <div className="truncate font-display text-sm lg:text-base font-bold leading-snug">
+                  {settings?.shopName || 'Satish Pustak Bhandar'}
+                </div>
+                <div className="text-[10px] lg:text-[11px] uppercase tracking-wider text-white/65">
+                  {isAdminStandalone ? 'SPB Manager' : 'Admin Control Center'}
+                </div>
               </div>
             </div>
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(false)}
+              aria-label="Close side menu"
+              className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20 lg:hidden cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
           </div>
 
           <nav className="p-3 flex flex-col gap-1">
@@ -4248,29 +4274,16 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
             )}
           </button>
 
-          {isAdminStandalone ? (
-            <button
-              type="button"
-              onClick={() => setTab('settings')}
-              className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-bold transition cursor-pointer ${
-                tab === 'settings' ? 'text-[#1E3A5F]' : 'text-[#8A8175]'
-              }`}
-            >
-              <Settings className="h-5 w-5" />
-              <span>Settings</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => setMobileNavOpen((o) => !o)}
-              className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-bold transition cursor-pointer ${
-                mobileNavOpen ? 'text-[#1E3A5F]' : 'text-[#8A8175] hover:text-[#1E3A5F]'
-              }`}
-            >
-              {mobileNavOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-              <span>More</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setMobileNavOpen((o) => !o)}
+            className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[11px] font-bold transition cursor-pointer ${
+              mobileNavOpen ? 'text-[#1E3A5F]' : 'text-[#8A8175] hover:text-[#1E3A5F]'
+            }`}
+          >
+            {mobileNavOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            <span>Menu</span>
+          </button>
         </div>
       </nav>
     </div>

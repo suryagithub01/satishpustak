@@ -8,6 +8,7 @@ import {
   Download,
   X,
   Bell,
+  Sparkles,
 } from 'lucide-react';
 import Navbar from './components/Navbar';
 import Storefront from './components/Storefront';
@@ -159,6 +160,32 @@ export default function App() {
       window.navigator?.standalone === true
     );
   });
+  // Customer-only Happy New Year welcome splash when opening the installed mobile web app (never shown in Admin)
+  const [showNewYearSplash, setShowNewYearSplash] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    const isAdminPath =
+      window.location.pathname.startsWith('/admin') || window.location.hash === '#admin';
+    if (isAdminPath) return false;
+    const standalone =
+      window.matchMedia?.('(display-mode: standalone)')?.matches ||
+      window.navigator?.standalone === true;
+    try {
+      return standalone && sessionStorage.getItem('spb_ny_splash_seen') !== '1';
+    } catch {
+      return standalone;
+    }
+  });
+
+  useEffect(() => {
+    if (!showNewYearSplash) return;
+    try {
+      sessionStorage.setItem('spb_ny_splash_seen', '1');
+    } catch {
+      // ignore
+    }
+    const timer = setTimeout(() => setShowNewYearSplash(false), 2800);
+    return () => clearTimeout(timer);
+  }, [showNewYearSplash]);
   const [isInstalledApp, setIsInstalledApp] = useState(() => {
     try {
       return (
@@ -612,6 +639,53 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#FAF7F2]">
+      {/* Customer Installed Web App — Happy New Year Welcome Splash (Storefront Only, Never Admin) */}
+      {showNewYearSplash && view === 'store' && (
+        <div
+          onClick={() => setShowNewYearSplash(false)}
+          className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-gradient-to-br from-[#0F2038] via-[#1E3A5F] to-[#142740] px-6 text-center text-white"
+        >
+          <div className="pointer-events-none absolute -top-20 -right-20 h-64 w-64 rounded-full bg-[#D96B27]/30 blur-3xl" />
+          <div className="pointer-events-none absolute -bottom-20 -left-20 h-64 w-64 rounded-full bg-[#FDE6C4]/20 blur-3xl" />
+
+          <div className="relative flex max-w-sm flex-col items-center">
+            <div className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-3xl border-2 border-[#FDE6C4]/40 bg-white p-2 shadow-2xl">
+              <img
+                src={settings.logoUrl || '/images/logo.jpg'}
+                alt={settings.shopName || 'Satish Pustak Bhandar'}
+                className="h-full w-full object-contain"
+              />
+            </div>
+
+            <div className="mt-5 inline-flex items-center gap-1.5 rounded-full border border-[#FDE6C4]/40 bg-white/10 px-4 py-1 text-xs font-bold tracking-wider text-[#FDE6C4] uppercase">
+              <Sparkles className="h-3.5 w-3.5 text-[#F4A261]" />
+              Warm Festive Wishes
+            </div>
+
+            <h1 className="mt-3 font-display text-3xl font-bold leading-tight text-white">
+              Happy New Year!
+            </h1>
+
+            <p className="mt-2.5 text-sm leading-relaxed text-[#E7EEF7]/90">
+              Wishing you a bright, joyful &amp; successful year ahead from{' '}
+              <strong className="text-[#FDE6C4]">
+                {settings.shopName || 'Satish Pustak Bhandar'}
+              </strong>
+              .
+            </p>
+
+            <button
+              type="button"
+              onClick={() => setShowNewYearSplash(false)}
+              className="mt-6 inline-flex items-center gap-2 rounded-full bg-[#D96B27] px-7 py-3 text-sm font-bold text-white shadow-lg transition hover:bg-[#C15B1D] cursor-pointer"
+            >
+              Enter Store
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       <Navbar
         settings={settings}
         user={user}
