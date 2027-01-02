@@ -96,9 +96,12 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [updatingStockId, setUpdatingStockId] = useState('');
   const [adminInstallPrompt, setAdminInstallPrompt] = useState(null);
+  const isNativeAndroidApp =
+    typeof window !== 'undefined' && Boolean(window.SpbNativeBridge?.isNativeApp?.());
   const [isAdminStandalone, setIsAdminStandalone] = useState(() => {
     if (typeof window === 'undefined') return false;
     return (
+      Boolean(window.SpbNativeBridge?.isNativeApp?.()) ||
       window.matchMedia?.('(display-mode: standalone)')?.matches ||
       window.navigator?.standalone === true
     );
@@ -200,6 +203,11 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
 
   useEffect(() => {
     voicePrefsRef.current = { soundEnabled, voiceEnabled, voiceLang };
+    try {
+      window.SpbNativeBridge?.syncAlertPrefs?.(soundEnabled, voiceEnabled, voiceLang);
+    } catch {
+      // ignore if outside native app
+    }
   }, [soundEnabled, voiceEnabled, voiceLang]);
 
   const playOrderChime = (force = false, order = null) => {
@@ -544,13 +552,31 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
     }
   }, [token]);
 
-  // Silently refresh 30-day sliding admin session & handle ?action=quick-add Home Screen shortcut
+  // Silently refresh 30-day sliding admin session, sync to native Android APK & handle shortcuts
   useEffect(() => {
-    if (!token) return;
+    if (!token) {
+      try {
+        window.SpbNativeBridge?.clearAuthToken?.();
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    try {
+      window.SpbNativeBridge?.syncAuthToken?.(token);
+      window.SpbNativeBridge?.syncAlertPrefs?.(soundEnabled, voiceEnabled, voiceLang);
+    } catch {
+      // ignore
+    }
     apiFetch('/api/admin/refresh-token', { method: 'POST' })
       .then((res) => {
         if (res?.token) {
           localStorage.setItem('spb_admin_token', res.token);
+          try {
+            window.SpbNativeBridge?.syncAuthToken?.(res.token);
+          } catch {
+            // ignore
+          }
         }
       })
       .catch(() => {});
@@ -613,6 +639,11 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
       await apiFetch('/api/admin/logout', { method: 'POST' });
     } catch {
       // still clear local session even if network/token already expired
+    }
+    try {
+      window.SpbNativeBridge?.clearAuthToken?.();
+    } catch {
+      // ignore
     }
     localStorage.removeItem('spb_admin_token');
     setToken('');
@@ -1252,17 +1283,37 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
             </div>
             <button
               type="button"
-              onClick={handleEnableAdminPush}
+              onClick={
+                isNativeAndroidApp
+                  ? () => {
+                      window.SpbNativeBridge?.testNativeAlert?.();
+                      showToast('Native lock-screen alert triggered!');
+                    }
+                  : handleEnableAdminPush
+              }
               className={`rounded-full px-2.5 py-1 font-bold transition cursor-pointer ${
-                adminPushEnabled
+                isNativeAndroidApp || adminPushEnabled
                   ? 'bg-emerald-100 text-emerald-800'
                   : 'bg-[#D96B27] text-white hover:bg-[#C15B1D]'
               }`}
             >
-              {adminPushEnabled ? 'Phone Push ON' : 'Enable Phone Push'}
+              {isNativeAndroidApp
+                ? 'Test Native Alert'
+                : adminPushEnabled
+                  ? 'Phone Push ON'
+                  : 'Enable Phone Push'}
             </button>
           </div>
-          {adminPushEnabled && (
+          {isNativeAndroidApp && (
+            <button
+              type="button"
+              onClick={() => window.SpbNativeBridge?.requestBatteryUnrestricted?.()}
+              className="mt-1.5 w-full rounded-xl border border-[#1E3A5F]/20 bg-[#FAF7F2] px-3 py-1.5 text-[11px] font-bold text-[#1E3A5F] hover:bg-[#EFE8DC] cursor-pointer"
+            >
+              Allow Unrestricted Background Battery
+            </button>
+          )}
+          {!isNativeAndroidApp && adminPushEnabled && (
             <button
               type="button"
               disabled={testingLockPush}
@@ -1420,8 +1471,9 @@ export default function AdminPanel({ onBackToStore, onStoreMutated }) {
 
       {/* Main Content */}
       <main className="flex-1 p-4 pb-24 sm:p-6 sm:pb-24 lg:p-8 lg:pb-8 overflow-y-auto">
-        {/* 1-Tap Lock-Screen / Closed-App Order Alerts Banner (Mobile) */}
-        {!adminPushEnabled &&
+        {/* 1-Tap Lock-Screen / Closed-App Order Alerts Banner (Mobile Web only — Native APK already monitors natively) */}
+        {!isNativeAndroidApp &&
+          !adminPushEnabled &&
           !adminPushDismissed &&
           typeof window !== 'undefined' &&
           'Notification' in window &&
