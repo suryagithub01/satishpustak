@@ -141,7 +141,7 @@ export default function Navbar({
                       <img
                         src={product.image}
                         alt={product.name}
-                        className="h-11 w-11 shrink-0 rounded-lg border border-[#EFE8DC] bg-[#FAF7F2] object-cover"
+                        className="h-11 w-11 shrink-0 rounded-lg border border-[#EFE8DC] bg-white p-0.5 object-contain"
                       />
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-xs font-bold text-[#1F242D]">

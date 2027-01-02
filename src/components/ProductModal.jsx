@@ -106,7 +106,7 @@ export default function ProductModal({
             <img
               src={activePhoto.url}
               alt={activePhoto.alt}
-              className="aspect-square w-full rounded-xl object-cover shadow-xs"
+              className="aspect-square w-full rounded-xl bg-white p-2 object-contain shadow-xs"
             />
             {product.badge && (
               <span className="absolute left-3 top-3 rounded-full bg-[#D96B27] px-3 py-1 text-xs font-semibold text-white shadow-sm">
@@ -134,7 +134,7 @@ export default function ProductModal({
                   }`}
                   title={img.label}
                 >
-                  <img src={img.url} alt={img.alt} className="h-full w-full object-cover" />
+                  <img src={img.url} alt={img.alt} className="h-full w-full bg-white p-0.5 object-contain" />
                 </button>
               ))}
             </div>

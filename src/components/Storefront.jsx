@@ -383,13 +383,13 @@ export default function Storefront({
                 >
                   <div
                     onClick={() => onSelectProduct(product)}
-                    className="relative aspect-[4/3] cursor-pointer overflow-hidden bg-[#FAF7F2]"
+                    className="relative aspect-square cursor-pointer overflow-hidden bg-white p-2 border-b border-[#F3EDE3]"
                   >
                     <img
                       src={product.image}
                       alt={product.imageAlt || product.name}
                       loading="lazy"
-                      className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+                      className="h-full w-full object-contain transition duration-500 group-hover:scale-105"
                     />
                     <div className="absolute left-2 top-2 flex flex-col gap-1">
                       <span className="w-fit rounded-full bg-[#D96B27] px-2 py-0.5 text-[10px] font-bold text-white shadow-xs">
@@ -639,13 +639,13 @@ export default function Storefront({
                   {/* Image */}
                   <div
                     onClick={() => onSelectProduct(product)}
-                    className="relative aspect-square cursor-pointer overflow-hidden bg-[#FAF7F2]"
+                    className="relative aspect-square cursor-pointer overflow-hidden bg-white p-2 sm:p-3 border-b border-[#F3EDE3]"
                   >
                     <img
                       src={product.image}
                       alt={product.imageAlt || product.name}
                       loading="lazy"
-                      className="h-full w-full object-cover transition duration-500 group-hover:scale-105"
+                      className="h-full w-full object-contain transition duration-500 group-hover:scale-105"
                     />
                     {Array.isArray(product.images) && product.images.filter((im) => im?.url).length > 1 && (
                       <span className="absolute bottom-2 left-2 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-semibold text-white">

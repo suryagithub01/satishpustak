@@ -115,7 +115,7 @@ export default function CartDrawer({
                   <img
                     src={item.image}
                     alt={item.name}
-                    className="h-20 w-20 shrink-0 rounded-lg object-cover bg-[#FAF7F2]"
+                    className="h-20 w-20 shrink-0 rounded-lg border border-[#EFE8DC] bg-white p-1 object-contain"
                   />
                   <div className="flex flex-1 flex-col justify-between">
                     <div className="flex items-start justify-between gap-2">
